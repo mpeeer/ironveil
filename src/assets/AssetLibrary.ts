@@ -271,18 +271,18 @@ function normalizeProp(root: THREE.Group): THREE.Group {
 }
 
 /**
- * Retries a network task a few times with a short delay. A static host can answer
- * one request of the startup burst with a transient error such as 503, and a
- * single retry keeps the game starting.
+ * Runs a network task up to three times with a short delay. A static host can
+ * answer one request of the startup burst with a transient error such as 503;
+ * the extra attempts keep the game starting.
  */
-async function withRetry<T>(task: () => Promise<T>, attempts = 3): Promise<T> {
+async function withRetry<T>(task: () => Promise<T>): Promise<T> {
   let lastError: unknown;
-  for (let attempt = 0; attempt < attempts; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
       return await task();
     } catch (error) {
       lastError = error;
-      if (attempt < attempts - 1) {
+      if (attempt < 2) {
         await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** attempt));
       }
     }

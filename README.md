@@ -31,7 +31,7 @@ Deploy to GitHub Pages (builds `main` and pushes the site to `gh-pages`):
 bash scripts/deploy-pages.sh
 ```
 
-The `gh-pages` branch is branched from `main`, so every deploy follows the `main` history.
+The `gh-pages` branch holds the built site at its root, and each deploy commit names the `main` commit it was built from.
 
 Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operation immediately, and exposes the game instance as `window.__IRONVEIL__`.
 
