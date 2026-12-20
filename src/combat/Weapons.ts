@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Stance, Vector3Like } from '../types';
+import { getGunAsset, type GunAssetKey } from '../assets/AssetLibrary';
 
 export type FireMode = 'semi' | 'auto';
 export type WeaponSkin = 'rifle' | 'smg' | 'lmg' | 'sniper' | 'pistol';
@@ -199,208 +200,174 @@ interface ViewModelPose {
   adsYaw: number;
 }
 
+// ADS centres the weapon and lifts the eye just above the top rail, so the front
+// sight points at the middle of the screen instead of the stock filling it.
 const VIEW_POSES: Record<WeaponSkin, ViewModelPose> = {
-  rifle: { hip: [0.205, -0.19, -0.52], ads: [0, -0.079, -0.37], adsYaw: 0 },
-  smg: { hip: [0.19, -0.18, -0.44], ads: [0, -0.064, -0.31], adsYaw: 0 },
-  lmg: { hip: [0.21, -0.22, -0.54], ads: [0, -0.108, -0.4], adsYaw: 0 },
-  sniper: { hip: [0.2, -0.205, -0.52], ads: [0, -0.086, -0.36], adsYaw: 0 },
-  pistol: { hip: [0.19, -0.185, -0.42], ads: [0, -0.066, -0.31], adsYaw: 0 },
+  rifle: { hip: [0.235, -0.25, -0.92], ads: [0, -0.228, -0.9], adsYaw: 0 },
+  smg: { hip: [0.22, -0.23, -0.78], ads: [0, -0.222, -0.78], adsYaw: 0 },
+  lmg: { hip: [0.25, -0.265, -0.98], ads: [0, -0.248, -0.95], adsYaw: 0 },
+  sniper: { hip: [0.235, -0.235, -0.98], ads: [0, -0.2, -0.92], adsYaw: 0 },
+  pistol: { hip: [0.19, -0.195, -0.5], ads: [0, -0.166, -0.48], adsYaw: 0 },
 };
 
-// Shared olive, steel and glove colours for the first-person kit. Slightly
-// desaturated values read well under both noon sun and dusk light.
-const PALETTE = {
-  body: 0x667066,
-  bodyDark: 0x4b534d,
-  handguard: 0x7b8768,
-  tan: 0xb59a6b,
-  steel: 0x9ba29c,
-  barrel: 0x757d78,
-  rubber: 0x343a3b,
-  mag: 0x6a736e,
-  glass: 0x68d8ca,
-  lens: 0x7db7d9,
-  wood: 0x8a7354,
-  woodDark: 0x6b5840,
-  glove: 0x4a5248,
-  sleeve: 0x6d7d5c,
-  sleeveDark: 0x57664c,
-} as const;
+// CC0 Quaternius Ultimate Gun Pack meshes, recoloured for the valley's field palette.
+const GUN_KEYS: Record<WeaponSkin, GunAssetKey> = {
+  rifle: 'mk18',
+  smg: 'mp5',
+  lmg: 'm249',
+  sniper: 'm40',
+  pistol: 'm9',
+};
+
+const GLOVE = 0x3f473f;
+const SLEEVE_A = 0x59674e;
+const SLEEVE_B = 0x485541;
+const OLIVE_BOX = 0x4f5948;
+const DARK_STEEL = 0x24292c;
+
+const gunMaterial = new THREE.MeshStandardMaterial({
+  vertexColors: true,
+  roughness: 0.6,
+  metalness: 0.32,
+  flatShading: true,
+  emissive: 0x2c3235,
+  emissiveIntensity: 0.7,
+  fog: false,
+});
+
+const flashMaterial = new THREE.MeshBasicMaterial({
+  color: 0xffcf7a,
+  transparent: true,
+  opacity: 0.92,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  fog: false,
+  toneMapped: false,
+});
+
+const flashGeometry = new THREE.OctahedronGeometry(0.075, 0);
 
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
-const partMaterials = new Map<number, THREE.MeshStandardMaterial>();
+// Six-sided tapered sleeve; its length runs along Z after the bake rotation.
+const unitLimb = new THREE.CylinderGeometry(0.72, 1, 1, 6, 1).rotateX(Math.PI / 2);
+const gloveMaterials = new Map<number, THREE.MeshStandardMaterial>();
 
-/** One shared material per palette colour across all five view models. */
 function partMaterial(color: number): THREE.MeshStandardMaterial {
-  let material = partMaterials.get(color);
+  let material = gloveMaterials.get(color);
   if (!material) {
     material = new THREE.MeshStandardMaterial({
       color,
-      roughness: 0.74,
-      metalness: 0.16,
+      roughness: 0.86,
+      metalness: 0.04,
       flatShading: true,
-      emissive: color,
-      emissiveIntensity: 0.22,
       fog: false,
     });
-    partMaterials.set(color, material);
+    gloveMaterials.set(color, material);
   }
   return material;
 }
 
-interface BoxPart {
-  w: number;
-  h: number;
-  d: number;
-  x: number;
-  y: number;
-  z: number;
-  color: number;
-  rx?: number;
-  ry?: number;
-  rz?: number;
+function armPart(
+  parent: THREE.Object3D,
+  color: number,
+  w: number,
+  h: number,
+  d: number,
+  x: number,
+  y: number,
+  z: number,
+  rx = 0,
+  ry = 0,
+  rz = 0,
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(unitBox, partMaterial(color));
+  mesh.scale.set(w, h, d);
+  mesh.position.set(x, y, z);
+  mesh.rotation.set(rx, ry, rz);
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.frustumCulled = false;
+  parent.add(mesh);
+  return mesh;
 }
 
-/** Builds a low-poly first-person weapon from boxes. The barrel points down -Z. */
-function buildWeaponModel(parts: BoxPart[], flash: [number, number, number]): { group: THREE.Group; flash: THREE.Mesh } {
-  const group = new THREE.Group();
-  for (const part of parts) {
-    const mesh = new THREE.Mesh(unitBox, partMaterial(part.color));
-    mesh.scale.set(part.w, part.h, part.d);
-    mesh.position.set(part.x, part.y, part.z);
-    mesh.rotation.set(part.rx ?? 0, part.ry ?? 0, part.rz ?? 0);
-    group.add(mesh);
+function armLimb(
+  parent: THREE.Object3D,
+  color: number,
+  sx: number,
+  sy: number,
+  len: number,
+  x: number,
+  y: number,
+  z: number,
+  rx = 0,
+  ry = 0,
+  rz = 0,
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(unitLimb, partMaterial(color));
+  mesh.scale.set(sx, sy, len);
+  mesh.position.set(x, y, z);
+  mesh.rotation.set(rx, ry, rz);
+  mesh.frustumCulled = false;
+  parent.add(mesh);
+  return mesh;
+}
+
+/** First-person gloved hands and sleeves sized around each weapon class. */
+function addHands(group: THREE.Group, skin: WeaponSkin, hy: number, hz: number): void {
+  const gripZ = hz * 0.34;
+  const supportZ = -hz * 0.5;
+  const gripY = -hy * 0.96;
+
+  if (skin === 'pistol') {
+    armPart(group, GLOVE, 0.076, 0.1, 0.085, 0.008, gripY + 0.005, hz * 0.3 + 0.015, 0.22, 0, 0);
+    armLimb(group, SLEEVE_A, 0.058, 0.068, 0.5, 0.096, gripY - 0.115, hz * 0.3 + 0.23, 0.52, -0.36, 0);
+    armPart(group, GLOVE, 0.076, 0.086, 0.08, -0.03, gripY - 0.01, hz * 0.2, 0.12, 0, 0);
+    armLimb(group, SLEEVE_B, 0.054, 0.064, 0.48, -0.1, gripY - 0.115, hz * 0.2 + 0.21, 0.5, 0.34, 0);
+    return;
   }
 
-  const flashMesh = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.075, 0),
-    new THREE.MeshBasicMaterial({
-      color: 0xffcf7a,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      fog: false,
-      toneMapped: false,
-    }),
-  );
-  flashMesh.position.set(flash[0], flash[1], flash[2]);
-  flashMesh.scale.set(0.8, 0.8, 1.9);
+  // Trigger hand wrapped around the pistol grip.
+  armPart(group, GLOVE, 0.078, 0.094, 0.09, 0.008, gripY + 0.005, gripZ + 0.015, 0.22, 0, 0);
+  armLimb(group, SLEEVE_A, 0.064, 0.074, 0.56, 0.1, gripY - 0.11, gripZ + 0.27, 0.54, -0.38, 0);
+
+  // Support hand cupping the handguard / fore-end.
+  armPart(group, GLOVE, 0.078, 0.064, 0.118, -0.002, -hy * 0.5, supportZ, 0.08, 0, 0);
+  armLimb(group, SLEEVE_B, 0.06, 0.07, 0.62, -0.092, -hy * 0.5 - 0.12, supportZ + 0.31, 0.52, 0.42, 0);
+}
+
+
+/** Builds a first-person weapon from the baked Quaternius mesh plus LMG kit parts. */
+function buildWeaponModel(skin: WeaponSkin): { group: THREE.Group; flash: THREE.Mesh } {
+  const group = new THREE.Group();
+  const asset = getGunAsset(GUN_KEYS[skin]);
+  const [hx, hy, hz] = asset.halfExtents;
+
+  const model = new THREE.Mesh(asset.geometry, gunMaterial);
+  model.name = `gun-${skin}`;
+  model.frustumCulled = false;
+  group.add(model);
+
+  if (skin === 'lmg') {
+    // Belt box and folded bipod turn the carbine mesh into a light machine gun.
+    armPart(group, OLIVE_BOX, 0.1, 0.16, 0.18, 0, -hy * 0.92, 0.02);
+    armPart(group, DARK_STEEL, 0.07, 0.05, 0.13, 0, -hy * 0.52, 0.02);
+    armPart(group, DARK_STEEL, 0.04, 0.035, 0.06, 0, -hy * 0.52, -hz * 0.62);
+    armPart(group, DARK_STEEL, 0.016, 0.25, 0.02, hx + 0.055, -hy * 0.62, -hz * 0.66, -0.24, 0, 0.22);
+    armPart(group, DARK_STEEL, 0.016, 0.25, 0.02, -hx - 0.055, -hy * 0.62, -hz * 0.66, -0.24, 0, -0.22);
+  }
+
+  addHands(group, skin, hy, hz);
+
+  const flashMesh = new THREE.Mesh(flashGeometry, flashMaterial);
+  flashMesh.position.set(0, asset.muzzleY, -(hz + 0.015));
+  const fs = skin === 'pistol' ? 0.55 : skin === 'sniper' || skin === 'lmg' ? 1.1 : 0.9;
+  flashMesh.scale.set(0.8 * fs, 0.8 * fs, 1.9 * fs);
   flashMesh.visible = false;
+  flashMesh.frustumCulled = false;
   group.add(flashMesh);
   return { group, flash: flashMesh };
 }
-
-const RIFLE_PARTS: BoxPart[] = [
-  { w: 0.064, h: 0.086, d: 0.34, x: 0, y: 0, z: -0.14, color: PALETTE.body },
-  { w: 0.058, h: 0.07, d: 0.23, x: 0, y: 0.004, z: -0.41, color: PALETTE.handguard },
-  { w: 0.032, h: 0.022, d: 0.16, x: 0, y: 0.046, z: -0.42, color: PALETTE.tan },
-  { w: 0.028, h: 0.028, d: 0.2, x: 0, y: 0.012, z: -0.62, color: PALETTE.barrel },
-  { w: 0.048, h: 0.048, d: 0.08, x: 0, y: 0.012, z: -0.735, color: PALETTE.steel },
-  { w: 0.056, h: 0.098, d: 0.21, x: 0, y: -0.012, z: 0.12, color: PALETTE.bodyDark },
-  { w: 0.062, h: 0.112, d: 0.04, x: 0, y: -0.006, z: 0.24, color: PALETTE.rubber },
-  { w: 0.048, h: 0.11, d: 0.066, x: 0, y: -0.086, z: -0.005, color: PALETTE.rubber, rx: 0.28 },
-  { w: 0.04, h: 0.17, d: 0.08, x: 0, y: -0.11, z: -0.165, color: PALETTE.mag, rx: -0.16 },
-  { w: 0.042, h: 0.085, d: 0.052, x: 0, y: -0.078, z: -0.39, color: PALETTE.rubber, rx: 0.18 },
-  { w: 0.05, h: 0.04, d: 0.21, x: 0, y: 0.076, z: -0.1, color: PALETTE.rubber },
-  { w: 0.046, h: 0.05, d: 0.06, x: 0, y: 0.098, z: -0.02, color: PALETTE.rubber },
-  { w: 0.014, h: 0.034, d: 0.018, x: -0.013, y: 0.122, z: -0.02, color: PALETTE.steel },
-  { w: 0.014, h: 0.034, d: 0.018, x: 0.013, y: 0.122, z: -0.02, color: PALETTE.steel },
-  { w: 0.038, h: 0.046, d: 0.06, x: 0, y: 0.094, z: -0.21, color: PALETTE.rubber },
-  { w: 0.028, h: 0.02, d: 0.012, x: 0, y: 0.108, z: -0.244, color: PALETTE.glass },
-  { w: 0.01, h: 0.032, d: 0.014, x: 0, y: 0.098, z: -0.56, color: PALETTE.rubber },
-  { w: 0.008, h: 0.03, d: 0.075, x: 0.035, y: 0.024, z: -0.16, color: PALETTE.rubber },
-  // Gloved hands and sleeves anchor the weapon in the frame.
-  { w: 0.088, h: 0.1, d: 0.105, x: 0.006, y: -0.12, z: 0.0, color: PALETTE.glove },
-  { w: 0.112, h: 0.128, d: 0.34, x: 0.075, y: -0.225, z: 0.17, color: PALETTE.sleeve, rx: 0.42, ry: -0.22 },
-  { w: 0.09, h: 0.084, d: 0.13, x: -0.012, y: -0.078, z: -0.39, color: PALETTE.glove },
-  { w: 0.108, h: 0.122, d: 0.4, x: -0.09, y: -0.205, z: -0.24, color: PALETTE.sleeveDark, rx: 0.46, ry: 0.48 },
-];
-
-const SMG_PARTS: BoxPart[] = [
-  { w: 0.062, h: 0.078, d: 0.3, x: 0, y: 0, z: -0.1, color: PALETTE.body },
-  { w: 0.056, h: 0.062, d: 0.14, x: 0, y: 0.002, z: -0.31, color: PALETTE.bodyDark },
-  { w: 0.026, h: 0.026, d: 0.08, x: 0, y: 0.006, z: -0.415, color: PALETTE.barrel },
-  { w: 0.04, h: 0.05, d: 0.03, x: 0, y: 0.006, z: -0.458, color: PALETTE.steel },
-  { w: 0.042, h: 0.052, d: 0.18, x: 0, y: -0.004, z: 0.11, color: PALETTE.bodyDark },
-  { w: 0.046, h: 0.1, d: 0.035, x: 0, y: -0.008, z: 0.2, color: PALETTE.rubber },
-  { w: 0.038, h: 0.16, d: 0.058, x: 0, y: -0.1, z: -0.06, color: PALETTE.mag, rx: 0.12 },
-  { w: 0.042, h: 0.1, d: 0.062, x: 0, y: -0.08, z: 0.045, color: PALETTE.rubber, rx: 0.28 },
-  { w: 0.042, h: 0.072, d: 0.05, x: 0, y: -0.048, z: -0.32, color: PALETTE.rubber, rx: 0.2 },
-  { w: 0.03, h: 0.02, d: 0.15, x: 0, y: 0.05, z: -0.12, color: PALETTE.rubber },
-  { w: 0.036, h: 0.034, d: 0.04, x: 0, y: 0.07, z: -0.3, color: PALETTE.rubber },
-  { w: 0.026, h: 0.02, d: 0.012, x: 0, y: 0.078, z: -0.323, color: PALETTE.glass },
-  { w: 0.032, h: 0.03, d: 0.03, x: 0, y: 0.068, z: 0.02, color: PALETTE.rubber },
-  { w: 0.086, h: 0.1, d: 0.105, x: 0.006, y: -0.11, z: 0.03, color: PALETTE.glove },
-  { w: 0.11, h: 0.128, d: 0.34, x: 0.075, y: -0.215, z: 0.19, color: PALETTE.sleeve, rx: 0.42, ry: -0.22 },
-  { w: 0.09, h: 0.08, d: 0.13, x: -0.01, y: -0.062, z: -0.3, color: PALETTE.glove },
-  { w: 0.106, h: 0.12, d: 0.37, x: -0.085, y: -0.19, z: -0.16, color: PALETTE.sleeveDark, rx: 0.46, ry: 0.48 },
-];
-
-const LMG_PARTS: BoxPart[] = [
-  { w: 0.08, h: 0.106, d: 0.38, x: 0, y: 0, z: -0.1, color: PALETTE.body },
-  { w: 0.062, h: 0.076, d: 0.25, x: 0, y: 0.002, z: -0.4, color: PALETTE.handguard },
-  { w: 0.032, h: 0.03, d: 0.42, x: 0, y: 0.006, z: -0.68, color: PALETTE.barrel },
-  { w: 0.052, h: 0.052, d: 0.09, x: 0, y: 0.006, z: -0.91, color: PALETTE.steel },
-  { w: 0.06, h: 0.102, d: 0.26, x: 0, y: -0.016, z: 0.2, color: PALETTE.bodyDark },
-  { w: 0.066, h: 0.09, d: 0.035, x: 0, y: -0.01, z: 0.34, color: PALETTE.rubber },
-  { w: 0.086, h: 0.145, d: 0.15, x: 0, y: -0.118, z: -0.1, color: PALETTE.handguard },
-  { w: 0.046, h: 0.11, d: 0.064, x: 0, y: -0.1, z: 0.05, color: PALETTE.rubber, rx: 0.26 },
-  { w: 0.024, h: 0.034, d: 0.2, x: 0, y: 0.088, z: -0.22, color: PALETTE.rubber },
-  { w: 0.05, h: 0.05, d: 0.14, x: 0, y: 0.09, z: -0.06, color: PALETTE.rubber },
-  { w: 0.038, h: 0.038, d: 0.012, x: 0, y: 0.096, z: -0.134, color: PALETTE.glass },
-  { w: 0.018, h: 0.18, d: 0.018, x: 0.07, y: -0.105, z: -0.68, color: PALETTE.rubber, rz: 0.35 },
-  { w: 0.018, h: 0.18, d: 0.018, x: -0.07, y: -0.105, z: -0.68, color: PALETTE.rubber, rz: -0.35 },
-  { w: 0.03, h: 0.024, d: 0.26, x: 0, y: -0.212, z: -0.44, color: PALETTE.tan },
-  { w: 0.05, h: 0.04, d: 0.09, x: 0.044, y: 0.03, z: -0.16, color: PALETTE.steel },
-  { w: 0.09, h: 0.105, d: 0.11, x: 0.006, y: -0.115, z: 0.065, color: PALETTE.glove },
-  { w: 0.116, h: 0.13, d: 0.35, x: 0.078, y: -0.23, z: 0.22, color: PALETTE.sleeve, rx: 0.4, ry: -0.2 },
-  { w: 0.094, h: 0.086, d: 0.14, x: -0.014, y: -0.088, z: -0.4, color: PALETTE.glove },
-  { w: 0.112, h: 0.126, d: 0.42, x: -0.095, y: -0.22, z: -0.25, color: PALETTE.sleeveDark, rx: 0.44, ry: 0.46 },
-];
-
-const SNIPER_PARTS: BoxPart[] = [
-  { w: 0.062, h: 0.078, d: 0.46, x: 0, y: 0, z: -0.12, color: PALETTE.body },
-  { w: 0.028, h: 0.028, d: 0.54, x: 0, y: 0.008, z: -0.63, color: PALETTE.barrel },
-  { w: 0.036, h: 0.036, d: 0.08, x: 0, y: 0.008, z: -0.915, color: PALETTE.steel },
-  { w: 0.06, h: 0.116, d: 0.36, x: 0, y: -0.028, z: 0.2, color: PALETTE.wood },
-  { w: 0.054, h: 0.044, d: 0.16, x: 0, y: 0.046, z: 0.16, color: PALETTE.wood },
-  { w: 0.064, h: 0.12, d: 0.04, x: 0, y: -0.03, z: 0.39, color: PALETTE.woodDark },
-  { w: 0.042, h: 0.1, d: 0.065, x: 0, y: -0.085, z: 0.02, color: PALETTE.rubber, rx: 0.3 },
-  { w: 0.038, h: 0.074, d: 0.08, x: 0, y: -0.07, z: -0.06, color: PALETTE.mag },
-  { w: 0.06, h: 0.07, d: 0.1, x: 0, y: -0.058, z: -0.42, color: PALETTE.wood },
-  { w: 0.048, h: 0.048, d: 0.3, x: 0, y: 0.086, z: -0.13, color: PALETTE.rubber },
-  { w: 0.068, h: 0.068, d: 0.065, x: 0, y: 0.086, z: -0.305, color: PALETTE.rubber },
-  { w: 0.062, h: 0.062, d: 0.05, x: 0, y: 0.086, z: 0.04, color: PALETTE.rubber },
-  { w: 0.046, h: 0.046, d: 0.012, x: 0, y: 0.088, z: -0.34, color: PALETTE.lens },
-  { w: 0.024, h: 0.024, d: 0.06, x: 0.052, y: 0.012, z: 0.03, color: PALETTE.steel },
-  { w: 0.02, h: 0.05, d: 0.03, x: 0, y: 0.135, z: -0.14, color: PALETTE.rubber },
-  { w: 0.088, h: 0.102, d: 0.105, x: 0.006, y: -0.12, z: 0.02, color: PALETTE.glove },
-  { w: 0.112, h: 0.128, d: 0.35, x: 0.078, y: -0.225, z: 0.19, color: PALETTE.sleeve, rx: 0.42, ry: -0.22 },
-  { w: 0.092, h: 0.086, d: 0.14, x: -0.012, y: -0.082, z: -0.4, color: PALETTE.glove },
-  { w: 0.108, h: 0.122, d: 0.4, x: -0.092, y: -0.21, z: -0.24, color: PALETTE.sleeveDark, rx: 0.46, ry: 0.48 },
-];
-
-const PISTOL_PARTS: BoxPart[] = [
-  { w: 0.044, h: 0.056, d: 0.21, x: 0, y: 0, z: -0.1, color: PALETTE.steel },
-  { w: 0.026, h: 0.026, d: 0.045, x: 0, y: 0.004, z: -0.226, color: PALETTE.barrel },
-  { w: 0.04, h: 0.04, d: 0.16, x: 0, y: -0.046, z: -0.06, color: PALETTE.body },
-  { w: 0.04, h: 0.05, d: 0.065, x: 0, y: -0.035, z: -0.01, color: PALETTE.rubber, rx: 0.25 },
-  { w: 0.013, h: 0.016, d: 0.022, x: 0, y: 0.036, z: -0.19, color: PALETTE.rubber },
-  { w: 0.032, h: 0.018, d: 0.024, x: 0, y: 0.036, z: 0.008, color: PALETTE.rubber },
-  { w: 0.014, h: 0.012, d: 0.06, x: 0, y: 0.032, z: -0.1, color: PALETTE.rubber },
-  { w: 0.084, h: 0.11, d: 0.1, x: 0.004, y: -0.105, z: 0.018, color: PALETTE.glove },
-  { w: 0.11, h: 0.124, d: 0.32, x: 0.07, y: -0.205, z: 0.18, color: PALETTE.sleeve, rx: 0.45, ry: -0.22 },
-  { w: 0.08, h: 0.1, d: 0.095, x: -0.036, y: -0.112, z: 0.0, color: PALETTE.sleeveDark },
-];
-
-const MODEL_DEFS: Record<WeaponSkin, { parts: BoxPart[]; flash: [number, number, number] }> = {
-  rifle: { parts: RIFLE_PARTS, flash: [0.0, 0.012, -0.79] },
-  smg: { parts: SMG_PARTS, flash: [0.0, 0.006, -0.49] },
-  lmg: { parts: LMG_PARTS, flash: [0.0, 0.006, -0.97] },
-  sniper: { parts: SNIPER_PARTS, flash: [0.0, 0.008, -0.97] },
-  pistol: { parts: PISTOL_PARTS, flash: [0.0, 0.004, -0.26] },
-};
 
 const SKINS: WeaponSkin[] = ['rifle', 'smg', 'lmg', 'sniper', 'pistol'];
 
@@ -450,8 +417,7 @@ export class WeaponSystem {
 
     this.models = {} as Record<WeaponSkin, { group: THREE.Group; flash: THREE.Mesh }>;
     for (const skin of SKINS) {
-      const def = MODEL_DEFS[skin];
-      const built = buildWeaponModel(def.parts, def.flash);
+      const built = buildWeaponModel(skin);
       built.group.name = `view-${skin}`;
       this.models[skin] = built;
       this.viewModel.add(built.group);
@@ -694,6 +660,9 @@ export class WeaponSystem {
     this.spreadDeg = baseSpread * stanceSpread * moveSpread * airSpread + this.bloom * (1 - 0.45 * this.adsBlend);
 
     this.updateViewModel(dt, intent.moving ? 1 : 0, intent.sprinting ? 1 : 0, this.reloadProgress);
+    // The sniper model yields to the round scope view once the optic is up.
+    const scopedOut = spec.skin === 'sniper' && this.adsBlend > 0.78 && this.reloadTimer < 0;
+    this.models[spec.skin].group.visible = !scopedOut;
     return result;
   }
 

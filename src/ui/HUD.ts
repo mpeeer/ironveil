@@ -94,6 +94,7 @@ const TEMPLATE = /* html */ `
     <div id="hud-crosshair" class="hud-crosshair" aria-hidden="true"><i></i></div>
     <div id="hud-hitmarker" class="hud-hitmarker" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
     <div id="hud-damage" class="hud-damage" aria-hidden="true"></div>
+    <div id="hud-scope" class="hud-scope" aria-hidden="true"><i class="scope-h"></i><i class="scope-v"></i><b></b></div>
 
     <div id="hud-vehicle-prompt" class="hud-vehicle-prompt hidden">
       <span class="prompt-key">F</span>
@@ -167,9 +168,9 @@ const TEMPLATE = /* html */ `
 
   <section id="screen-start" class="screen screen-start">
     <div class="start-inner">
-      <div class="kicker">TASK FORCE 7 // COMBINED ARMS BUILD 0.5</div>
+      <div class="kicker">TASK FORCE 7 // TACTICAL REWORK BUILD 0.6</div>
       <h1 class="title">IRON<span>VEIL</span></h1>
-      <p class="lede">A faceted low-poly tactical sandbox in the browser. Fight through Duskwatch Valley with Bravo squad, armour, helicopters and Viper 1 close air support.</p>
+      <p class="lede">A zero-HUD, low-poly tactical sandbox in the browser. Fight through Duskwatch Valley with Bravo squad, armour, helicopters and Viper 1 close air support. Just you, your rifle and the valley.</p>
 
       <div class="stack" aria-label="Features">
         <span class="chip">Three.js <em>render</em></span>
@@ -178,6 +179,8 @@ const TEMPLATE = /* html */ `
         <span class="chip">5 operations</span>
         <span class="chip">5 vehicles</span>
         <span class="chip">Viper 1 <em>CAS</em></span>
+        <span class="chip">CC0 <em>asset pack</em></span>
+        <span class="chip">No HUD</span>
       </div>
 
       <div class="start-controls" aria-label="Controls">
@@ -209,7 +212,7 @@ const TEMPLATE = /* html */ `
         <button id="btn-settings" class="btn" type="button">SETTINGS</button>
         <button id="btn-controls" class="btn" type="button">CONTROLS</button>
       </div>
-      <p class="fineprint">Desktop only · mouse and keyboard · WebGL 2 · headphones recommended</p>
+      <p class="fineprint">Desktop only · mouse and keyboard · WebGL 2 · No HUD in play: Tab for map, I for inventory</p>
     </div>
 
     <aside class="start-aside">
@@ -220,10 +223,10 @@ const TEMPLATE = /* html */ `
         <div><span>EXFIL</span><b id="aside-exfil">West ridge pickup</b></div>
         <div><span>HOSTILES</span><b>Garrison + convoy</b></div>
       </div>
-      <p id="aside-note" class="aside-note">Combined-arms build 0.5. Faceted low-poly terrain, five operations, a wider K-7 garrison, drivable armour and helicopter, Bravo squad and two Viper 1 air support sorties. Open the map, move the cursor to a hostile and press T.</p>
+      <p id="aside-note" class="aside-note">Tactical build 0.6. Rebuilt asset-pack valley: watchtowers, camo nets, dry-stone walls, farm strips and CC0 weapon models. No HUD during play: use Tab for the map and I for inventory. Hostiles bound and flank in two fireteams; use cover, let Bravo suppress, and press T on the map for Viper 1.</p>
     </aside>
 
-    <footer class="start-footer"><span>IRONVEIL // TF-7</span><span>COMBINED ARMS 0.5 // TYPESCRIPT</span></footer>
+    <footer class="start-footer"><span>IRONVEIL // TF-7</span><span>TACTICAL REWORK 0.6 // TYPESCRIPT</span></footer>
   </section>
 
   <section id="screen-pause" class="screen screen-modal hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
@@ -445,6 +448,8 @@ export class HUD {
 
   constructor(root: HTMLElement) {
     root.innerHTML = TEMPLATE;
+    // Zero-HUD play: CSS keeps only the damage vignette inside #hud while playing.
+    root.querySelector('#hud')?.classList.add('is-clean');
     this.dom = {
       app: el<HTMLDivElement>('app'),
       hud: el<HTMLDivElement>('hud'),
@@ -668,6 +673,7 @@ export class HUD {
     this.closePanel();
     this.showScreen('start');
     this.dom.hud.classList.add('hidden');
+    this.dom.hud.classList.remove('is-critical', 'is-scoped', 'is-ads');
     this.dom.app.classList.remove('is-playing');
     this.clearTransient();
     this.setPrompt(null);
@@ -684,6 +690,7 @@ export class HUD {
   showPaused(reason: PauseReason, keepPanel = false): void {
     if (!keepPanel) this.closePanel();
     this.showScreen('pause');
+    this.dom.hud.classList.remove('is-critical', 'is-scoped', 'is-ads');
     this.dom.app.classList.remove('is-playing');
     this.dom.pauseReason.textContent = this.pauseCopy(reason);
     this.setPrompt(null);
@@ -704,6 +711,7 @@ export class HUD {
   showFailed(snapshot: MissionSnapshot): void {
     this.closePanel();
     this.showScreen('failed');
+    this.dom.hud.classList.remove('is-critical', 'is-scoped', 'is-ads');
     this.dom.app.classList.remove('is-playing');
     this.clearTransient();
     this.setPrompt(null);
@@ -714,6 +722,7 @@ export class HUD {
   showComplete(snapshot: MissionSnapshot, stats: AfterActionStats, copy?: string): void {
     this.closePanel();
     this.showScreen('complete');
+    this.dom.hud.classList.remove('is-critical', 'is-scoped', 'is-ads');
     this.dom.app.classList.remove('is-playing');
     this.clearTransient();
     this.setPrompt(null);
@@ -760,6 +769,8 @@ export class HUD {
     this.dom.healthFill.style.width = `${healthPct.toFixed(1)}%`;
     this.dom.healthFill.classList.toggle('is-low', healthPct < 30);
     this.dom.healthFill.classList.toggle('is-mid', healthPct >= 30 && healthPct < 60);
+    this.dom.hud.classList.toggle('is-critical', healthPct > 0 && healthPct < 34);
+    this.dom.hud.classList.toggle('is-scoped', snapshot.scoped);
 
     const stamina = clamp(snapshot.stamina, 0, 100);
     setText(this.dom.staminaNum, String(Math.round(stamina)));

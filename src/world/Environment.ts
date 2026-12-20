@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Physics } from '../core/Physics';
+import { getFloraGeometry, getProp, type PropAssetName } from '../assets/AssetLibrary';
 import type {
   InteractableDefinition,
   InteractableKind,
@@ -114,6 +115,9 @@ interface Palette {
   beacon: THREE.MeshStandardMaterial;
   generatorLamp: THREE.MeshStandardMaterial;
   supplyMark: THREE.MeshStandardMaterial;
+  stone: THREE.MeshStandardMaterial;
+  stoneDark: THREE.MeshStandardMaterial;
+  steel: THREE.MeshStandardMaterial;
 }
 
 export type PropColliderSpec =
@@ -123,7 +127,7 @@ export type PropColliderSpec =
 export interface WorldProp {
   id: string;
   kind: PropKind;
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
   colliderHandle: number | null;
   colliderSpec: PropColliderSpec;
   hp: number;
@@ -157,6 +161,32 @@ const MARKER_AMBER = 0xffb454;
 const TERMINAL_GREEN = 0x58e39a;
 const TERMINAL_AMBER = 0xffb04a;
 const TERMINAL_RED = 0xff5a47;
+
+/** Approximate collider footprints for squad-kit props (metres at scale 1). */
+const PROP_COLLIDERS: Partial<Record<PropAssetName, [number, number, number]>> = {
+  prop_lamp: [0.3, 2.6, 0.3],
+  prop_sign: [0.9, 2.4, 0.22],
+  prop_fence: [1.94, 1.15, 0.22],
+  prop_generator: [1.7, 1.55, 1.05],
+  prop_terminal: [0.8, 0.98, 0.6],
+  prop_pipes: [2.4, 1.45, 0.36],
+  prop_chest: [0.92, 0.84, 0.56],
+  prop_table: [1.5, 0.78, 0.95],
+  prop_chair: [0.5, 0.9, 0.5],
+  prop_barrel: [0.64, 0.92, 0.64],
+  prop_crate: [0.92, 0.92, 0.92],
+  prop_rock: [1.5, 0.8, 1.1],
+  prop_tree: [0.5, 2.4, 0.5],
+  prop_bush: [0.8, 0.7, 0.7],
+  prop_sandbags: [1.7, 0.78, 0.7],
+};
+
+/** Rotates a local (x, z) offset around Y, matching THREE.Object3D.rotation.y. */
+function rotatePoint(cx: number, cz: number, lx: number, lz: number, rotY: number): { x: number; z: number } {
+  const cos = Math.cos(rotY);
+  const sin = Math.sin(rotY);
+  return { x: cx + cos * lx + sin * lz, z: cz - sin * lx + cos * lz };
+}
 
 /**
  * Procedural low-poly valley, the relay station, cover, destructible props and
@@ -262,6 +292,7 @@ export class Environment {
     this.buildSupplyCache();
     this.buildHelipad();
     this.buildStagingCamp();
+    this.buildTacticalWorks();
     this.buildTrees();
     this.buildRocks();
     this.buildGroundCover();
@@ -348,6 +379,9 @@ export class Environment {
         emissiveIntensity: 0.6,
         flatShading: true,
       }),
+      stone: std(0x817b6d, 0.98),
+      stoneDark: std(0x676156, 0.98),
+      steel: std(0x343a3d, 0.6, 0.35),
     };
   }
 
@@ -453,11 +487,13 @@ export class Environment {
     plane.dispose();
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
-    const grassLow = new THREE.Color(0x4f6642);
-    const grass = new THREE.Color(0x68794e);
-    const dry = new THREE.Color(0x9b895e);
-    const rock = new THREE.Color(0x7b766c);
-    const peak = new THREE.Color(0x9a9382);
+    const grassLow = new THREE.Color(0x465c3c);
+    const grass = new THREE.Color(0x63744d);
+    const dry = new THREE.Color(0x998760);
+    const field = new THREE.Color(0xa69562);
+    const earth = new THREE.Color(0x6b5b46);
+    const rock = new THREE.Color(0x7c776d);
+    const peak = new THREE.Color(0x999284);
     const c = new THREE.Color();
 
     for (let i = 0, tri = 0; i < pos.count; i += 3, tri++) {
@@ -471,10 +507,23 @@ export class Environment {
       const jitter = (hash2(tri, 23, seed) - 0.5) * 0.1;
 
       c.copy(grassLow).lerp(grass, clamp01(patch * 2.5 - 0.2));
-      c.lerp(dry, clamp01((patch - 0.47) * 3.4) * 0.85);
-      c.lerp(rock, clamp01(slope * 1.08 - 0.07));
+      c.lerp(dry, clamp01((patch - 0.45) * 3.2) * 0.9);
+      // Farm strips in the two southern fields give the valley a worked, rural read.
+      const westField = x > -38 && x < -13 && z > 16 && z < 38;
+      const eastField = x > 19 && x < 38 && z > 15 && z < 33;
+      if (westField || eastField) {
+        const row = Math.sin((westField ? (x + z * 0.25) * 1.35 : (x - z * 0.25) * 1.35)) * 0.5 + 0.5;
+        const edge = westField
+          ? smoothstep(16, 21, z) * (1 - smoothstep(33, 38, z)) * smoothstep(-38, -34, x) * (1 - smoothstep(-17, -13, x))
+          : smoothstep(15, 19, z) * (1 - smoothstep(29, 33, z)) * smoothstep(19, 22, x) * (1 - smoothstep(34, 38, x));
+        c.lerp(field, clamp01(edge * (0.35 + 0.5 * row)));
+        c.lerp(earth, clamp01(edge * 0.22 * (1 - row)));
+      }
+      c.lerp(rock, clamp01(slope * 1.05 - 0.06));
       const ridge = clamp01((y - this.stationY - 4.5) / 19);
       c.lerp(peak, ridge * clamp01(slope * 0.8 + 0.22) * 0.7);
+      const padWear = 1 - smoothstep(18, 34, Math.hypot(x, z + 14));
+      c.lerp(earth, padWear * 0.2 * (0.5 + grain * 0.5));
       c.multiplyScalar(0.9 + grain * 0.13 + jitter);
 
       for (let j = 0; j < 3; j++) {
@@ -562,35 +611,43 @@ export class Environment {
     const zStart = 64;
     const zEnd = 2;
     const steps = 52;
-    const halfWidth = 2.2;
-    const positions: number[] = [];
-    const uvs: number[] = [];
-    const indices: number[] = [];
 
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const z = lerp(zStart, zEnd, t);
-      // A gentle S-bend keeps the approach from feeling like a runway.
-      const x = Math.sin(t * Math.PI * 1.15) * 0.85;
-      const y = this.heightAt(x, z) + 0.055;
-      positions.push(x - halfWidth, y, z, x + halfWidth, y, z);
-      uvs.push(0, t * 12, 1, t * 12);
-      if (i < steps) {
-        const a = i * 2;
-        indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    const buildRibbon = (halfWidth: number, lateral: number, lift: number, material: THREE.Material, name: string): void => {
+      const positions: number[] = [];
+      const indices: number[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const z = lerp(zStart, zEnd, t);
+        const x = Math.sin(t * Math.PI * 1.15) * 0.85;
+        const slope = (Math.cos(t * Math.PI * 1.15) * Math.PI * 1.15 * 0.85) / (zStart - zEnd);
+        const nLen = Math.hypot(1, slope) || 1;
+        const nx = 1 / nLen;
+        const nz = -slope / nLen;
+        const cx = x + nx * lateral;
+        const cz = z + nz * lateral;
+        const y = this.heightAt(cx, cz) + lift;
+        positions.push(cx - nx * halfWidth, y, cz - nz * halfWidth, cx + nx * halfWidth, y, cz + nz * halfWidth);
+        if (i < steps) {
+          const a = i * 2;
+          indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        }
       }
-    }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, material);
+      mesh.name = name;
+      mesh.receiveShadow = true;
+      this.group.add(mesh);
+    };
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    geo.setIndex(indices);
-    geo.computeVertexNormals();
-
-    const mesh = new THREE.Mesh(geo, this.mats.road);
-    mesh.name = 'valley-road';
-    mesh.receiveShadow = true;
-    this.group.add(mesh);
+    const shoulderMat = new THREE.MeshStandardMaterial({ color: 0x6e604b, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    const trackMat = new THREE.MeshStandardMaterial({ color: 0x665640, roughness: 1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    buildRibbon(3.05, 0, 0.03, shoulderMat, 'road-shoulder');
+    buildRibbon(2.2, 0, 0.055, this.mats.road, 'valley-road');
+    buildRibbon(0.2, -0.85, 0.066, trackMat, 'road-rut-left');
+    buildRibbon(0.2, 0.85, 0.066, trackMat, 'road-rut-right');
   }
 
   // -------------------------------------------------------------------------
@@ -875,8 +932,11 @@ export class Environment {
 
   private buildCovers(): void {
     // Spawn-side sandbags frame the road without blocking it.
-    this.sandbagWall(-6.8, 55.0, 0.16);
-    this.sandbagWall(6.9, 53.2, -0.18);
+    this.assetSandbagWall(-6.8, 55.0, 0.16);
+    this.assetSandbagWall(6.9, 53.2, -0.18);
+    // Forward fighting positions on the south edge of the pad watch the approach.
+    this.assetSandbagWall(-9.4, -4.6, 0.2);
+    this.assetSandbagWall(9.6, -4.3, -0.22);
 
     // Approach lane: every piece is offset from the road centerline.
     this.concreteBarrier(-7.6, 45.0, 0.25);
@@ -1015,20 +1075,40 @@ export class Environment {
     const base = baseY ?? this.heightAt(x, z);
     const size = 1.05;
     for (let i = 0; i < levels; i++) {
-      this.addBox({
+      const centerY = base + i * size + size * 0.5;
+      const holder = new THREE.Group();
+      const model = getProp('prop_crate');
+      model.scale.setScalar(size / 0.8);
+      holder.add(model);
+      holder.position.set(x, base + i * size, z);
+      holder.rotation.y = rot + i * 0.16;
+      this.group.add(holder);
+
+      const handle = this.physics.createStaticBox(
+        { x, y: centerY, z },
+        { x: size * 0.5, y: size * 0.5, z: size * 0.5 },
+        {
+          rotationY: holder.rotation.y,
+          surface: 'wood',
+          kind: 'prop',
+          propId: `${id}-${i}`,
+        },
+      );
+      this.props.set(`${id}-${i}`, {
         id: `${id}-${i}`,
-        propKind: 'crate',
-        x,
-        z,
-        baseY: base + i * size,
-        w: size,
-        h: size,
-        d: size,
-        rotY: rot + i * 0.16,
-        material: i === 0 ? this.mats.crate : this.mats.crateDark,
-        surface: 'wood',
-        destructible: true,
+        kind: 'crate',
+        mesh: holder,
+        colliderHandle: handle,
+        colliderSpec: {
+          type: 'box',
+          halfExtents: { x: size * 0.5, y: size * 0.5, z: size * 0.5 },
+          rotationY: holder.rotation.y,
+        },
         hp: 55,
+        maxHp: 55,
+        destroyed: false,
+        position: { x, y: centerY, z },
+        surface: 'wood',
       });
     }
     this.reserve(x, z, 1.7);
@@ -1040,12 +1120,13 @@ export class Environment {
     const height = 0.95;
     const centerY = base + height * 0.5;
 
-    const mesh = new THREE.Mesh(this.unitCylinder, this.mats.containerRust);
-    mesh.scale.set(radius, height, radius);
-    mesh.position.set(x, centerY, z);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    this.group.add(mesh);
+    const holder = new THREE.Group();
+    const model = getProp('prop_barrel');
+    model.scale.setScalar(height / 0.88);
+    holder.add(model);
+    holder.position.set(x, base, z);
+    holder.rotation.y = (x * 1.7 + z * 0.9) % Math.PI;
+    this.group.add(holder);
 
     const handle = this.physics.createStaticCylinder(
       { x, y: centerY, z },
@@ -1056,7 +1137,7 @@ export class Environment {
     this.props.set(id, {
       id,
       kind: 'barrel',
-      mesh,
+      mesh: holder,
       colliderHandle: handle,
       colliderSpec: { type: 'cylinder', radius, halfHeight: height * 0.5 },
       hp: 40,
@@ -1069,7 +1150,7 @@ export class Environment {
   }
 
   // -------------------------------------------------------------------------
-  // Instanced scenery
+  // Instanced scenery + CC0 asset props
   // -------------------------------------------------------------------------
 
   private isBlocked(x: number, z: number, radius: number): boolean {
@@ -1085,171 +1166,683 @@ export class Environment {
     return false;
   }
 
-  private buildTrees(): void {
-    const rnd = mulberry32(this.config.seed + 404);
-    const trees: Array<{ x: number; z: number; s: number; rot: number; shade: number }> = [];
+  /** Places a squad-kit prop on the terrain (base at ground level) with an optional box collider. */
+  private addProp(
+    name: PropAssetName,
+    x: number,
+    z: number,
+    rotY = 0,
+    scale: number | [number, number, number] = 1,
+    opts: {
+      baseY?: number;
+      collide?: boolean;
+      collider?: [number, number, number];
+      surface?: SurfaceKind;
+      reserveRadius?: number;
+    } = {},
+  ): THREE.Group {
+    const [sx, sy, sz] = Array.isArray(scale) ? scale : [scale, scale, scale];
+    const base = opts.baseY ?? this.heightAt(x, z);
+    const holder = new THREE.Group();
+    const model = getProp(name);
+    model.scale.set(sx, sy, sz);
+    holder.add(model);
+    holder.position.set(x, base, z);
+    holder.rotation.y = rotY;
+    this.group.add(holder);
 
-    for (let tries = 0; tries < 3200 && trees.length < 150; tries++) {
-      const x = (rnd() * 2 - 1) * 100;
-      const z = (rnd() * 2 - 1) * 100;
-      const s = 0.8 + rnd() * 0.55;
-      if (this.isBlocked(x, z, s * 0.9)) continue;
-      const density = fbm(x * 0.022 + 4.2, z * 0.022 - 1.8, this.config.seed + 31, 3);
-      if (density < 0.42 && rnd() > 0.22) continue;
-      trees.push({ x, z, s, rot: rnd() * Math.PI * 2, shade: rnd() });
-      this.reserve(x, z, 1.25 * s);
-    }
-    if (trees.length === 0) return;
-
-    const trunkGeo = new THREE.CylinderGeometry(0.16, 0.24, 2.2, 5);
-    trunkGeo.translate(0, 1.1, 0);
-
-    const foliageParts = [
-      new THREE.ConeGeometry(1.35, 2.6, 6).translate(0, 2.8, 0),
-      new THREE.ConeGeometry(1.02, 2.2, 6).translate(0, 4.1, 0),
-      new THREE.ConeGeometry(0.7, 1.8, 6).translate(0, 5.2, 0),
-    ];
-    const foliageGeo = mergeGeometries(foliageParts);
-    for (const part of foliageParts) part.dispose();
-    if (!foliageGeo) return;
-
-    const trunk = new THREE.InstancedMesh(trunkGeo, this.mats.trunk, trees.length);
-    const foliage = new THREE.InstancedMesh(foliageGeo, this.mats.foliage, trees.length);
-    trunk.name = 'tree-trunks';
-    foliage.name = 'tree-foliage';
-    trunk.castShadow = true;
-    trunk.receiveShadow = true;
-    foliage.castShadow = true;
-    foliage.receiveShadow = true;
-
-    const dummy = new THREE.Object3D();
-    const colorA = new THREE.Color(0x35533c);
-    const colorB = new THREE.Color(0x74824a);
-    const colorGold = new THREE.Color(0xa5894a);
-    const color = new THREE.Color();
-
-    for (let i = 0; i < trees.length; i++) {
-      const tree = trees[i];
-      const base = this.heightAt(tree.x, tree.z) - 0.06;
-      dummy.position.set(tree.x, base, tree.z);
-      dummy.rotation.set(0, tree.rot, 0);
-      dummy.scale.setScalar(tree.s);
-      dummy.updateMatrix();
-      trunk.setMatrixAt(i, dummy.matrix);
-      foliage.setMatrixAt(i, dummy.matrix);
-      color.copy(colorA).lerp(colorB, tree.shade);
-      if (tree.shade > 0.84) color.lerp(colorGold, (tree.shade - 0.84) * 5.2);
-      foliage.setColorAt(i, color);
-
-      // The collider covers the lower trunk so soldiers can use trees as cover.
-      this.physics.createStaticCylinder(
-        { x: tree.x, y: base + 1.4 * tree.s, z: tree.z },
-        0.27 * tree.s,
-        1.4 * tree.s,
-        { surface: 'wood', kind: 'structure', propId: `tree-${i}` },
+    const dims = opts.collider ?? PROP_COLLIDERS[name];
+    if (dims && opts.collide !== false) {
+      const [w, h, d] = dims;
+      const hh = h * sy * 0.5;
+      this.physics.createStaticBox(
+        { x, y: base + hh, z },
+        { x: (w * sx) * 0.5, y: hh, z: (d * sz) * 0.5 },
+        { rotationY: rotY, surface: opts.surface ?? 'wood', kind: 'structure' },
       );
     }
-
-    trunk.instanceMatrix.needsUpdate = true;
-    foliage.instanceMatrix.needsUpdate = true;
-    if (foliage.instanceColor) foliage.instanceColor.needsUpdate = true;
-    trunk.computeBoundingSphere();
-    foliage.computeBoundingSphere();
-    this.group.add(trunk, foliage);
+    if (opts.reserveRadius) this.reserve(x, z, opts.reserveRadius);
+    return holder;
   }
 
-  private buildRocks(): void {
-    const rnd = mulberry32(this.config.seed + 606);
-    const rocks: Array<{ x: number; z: number; sx: number; sy: number; sz: number; rotX: number; rotY: number; rotZ: number; shade: number }> = [];
-
-    for (let tries = 0; tries < 1300 && rocks.length < 66; tries++) {
-      const x = (rnd() * 2 - 1) * 95;
-      const z = (rnd() * 2 - 1) * 95;
-      const s = 0.6 + rnd() * 1.05;
-      if (this.isBlocked(x, z, s * 1.2)) continue;
-      rocks.push({
-        x,
-        z,
-        sx: s * (0.85 + rnd() * 0.3),
-        sy: s * (0.55 + rnd() * 0.3),
-        sz: s * (0.85 + rnd() * 0.3),
-        rotX: (rnd() - 0.5) * 0.5,
-        rotY: rnd() * Math.PI * 2,
-        rotZ: (rnd() - 0.5) * 0.5,
-        shade: rnd(),
-      });
-    }
-    if (rocks.length === 0) return;
-
-    const geo = new THREE.IcosahedronGeometry(1, 0);
-    const mesh = new THREE.InstancedMesh(geo, this.mats.rock, rocks.length);
-    mesh.name = 'rocks';
-    mesh.castShadow = true;
+  /** Renders a Quaternius flora mesh as one InstancedMesh with per-instance tint variation. */
+  private addFlora(
+    name: string,
+    items: Array<{ x: number; z: number; s: number; rot: number; tint?: number }>,
+    opts: {
+      name?: string;
+      doubleSided?: boolean;
+      castShadow?: boolean;
+      yOffset?: number;
+      warmth?: number;
+    } = {},
+  ): THREE.InstancedMesh | null {
+    if (items.length === 0) return null;
+    const geometry = getFloraGeometry(name);
+    if (!geometry) return null;
+    const material = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.97,
+      metalness: 0,
+      flatShading: true,
+      side: opts.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
+    });
+    const mesh = new THREE.InstancedMesh(geometry, material, items.length);
+    mesh.name = opts.name ?? `flora-${name}`;
+    mesh.castShadow = opts.castShadow ?? true;
     mesh.receiveShadow = true;
 
     const dummy = new THREE.Object3D();
-    const colorA = new THREE.Color(0x716f68);
-    const colorB = new THREE.Color(0x908b7c);
     const color = new THREE.Color();
-
-    for (let i = 0; i < rocks.length; i++) {
-      const rock = rocks[i];
-      const base = this.heightAt(rock.x, rock.z);
-      dummy.position.set(rock.x, base + rock.sy * 0.38, rock.z);
-      dummy.rotation.set(rock.rotX, rock.rotY, rock.rotZ);
-      dummy.scale.set(rock.sx, rock.sy, rock.sz);
+    const warmth = opts.warmth ?? 0.06;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      dummy.position.set(item.x, this.heightAt(item.x, item.z) + (opts.yOffset ?? 0), item.z);
+      dummy.rotation.set(0, item.rot, 0);
+      dummy.scale.setScalar(item.s);
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
-      color.copy(colorA).lerp(colorB, rock.shade);
+      const t = item.tint ?? 0.5;
+      const v = 0.8 + t * 0.2;
+      color.setRGB(v, v * (0.96 + warmth * 0.4), v * (0.88 + (1 - t) * 0.16));
       mesh.setColorAt(i, color);
-
-      this.physics.createStaticBall(
-        { x: rock.x, y: base + rock.sy * 0.35, z: rock.z },
-        Math.min(rock.sx, rock.sz) * 0.82,
-        { surface: 'rock', kind: 'structure', propId: `rock-${i}` },
-      );
     }
-
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
     this.group.add(mesh);
+    return mesh;
+  }
+
+  // -------------------------------------------------------------------------
+  // Tactical works: watchtowers, camo nets, field walls, poles and checkpoint
+  // -------------------------------------------------------------------------
+
+  private buildTacticalWorks(): void {
+    // Overwatch towers just outside the pad; their lamps wake with the generator.
+    this.buildWatchtower(-20.8, -18.6, 0.35);
+    this.buildWatchtower(21.4, -13.2, Math.PI + 0.3);
+
+    // Camouflage netting over the supply point and the staging command table.
+    this.buildCamoNet(15.5, 8.6, 5.8, 4.8, 0.06, this.heightAt(15.5, 8.6));
+    this.reserve(15.5, 8.6, 4.2);
+    this.buildCamoNet(3.6, 62.6, 4.6, 3.6, 0.1, this.heightAt(3.6, 62.6));
+    this.reserve(3.6, 62.6, 3.4);
+
+    // Staging area: briefing table, lamp, crates and a route sign.
+    this.addProp('prop_table', 3.7, 62.7, 0.08, 1.15, { collide: true });
+    this.addProp('prop_chair', 2.15, 62.3, 1.4, 1.1, { collide: false });
+    this.addProp('prop_chair', 5.15, 63.6, -2.0, 1.1, { collide: false });
+    this.addProp('prop_lamp', 0.6, 62.3, 0.4, 1.2, { reserveRadius: 0.9 });
+    this.crateStack('dress-crate-staging', -5.9, 61.7, 1, 0.4);
+    this.addProp('prop_sign', 8.5, 58.6, -0.1, 1.1, { reserveRadius: 1.0 });
+
+    // Approach checkpoint on the shoulders of the valley road.
+    this.addProp('prop_sign', 4.7, 48.9, -0.18, 1.1, { reserveRadius: 1.0 });
+    this.addProp('prop_lamp', -4.6, 49.2, 0.4, 1.15, { reserveRadius: 0.9 });
+    this.addProp('prop_fence', 7.1, 51.5, 0.32, 1.2, { reserveRadius: 1.1 });
+    this.addProp('prop_fence', -7.3, 50.8, -0.22, 1.2, { reserveRadius: 1.1 });
+    this.addBarrel('dress-barrel-check-1', 3.9, 47.6);
+    this.addBarrel('dress-barrel-check-2', -4.0, 46.7);
+
+    // Station pad: secondary generator, console, pipe run, lamps and supply clutter.
+    this.addProp('prop_generator', -10.6, -26.2, 0.25, 1.0, { surface: 'metal', reserveRadius: 1.9 });
+    this.addProp('prop_terminal', 3.6, -26.3, 0, 1.1, { surface: 'metal', reserveRadius: 1.3 });
+    this.addProp('prop_pipes', 8.4, -29.3, 0.08, 1.0, { surface: 'metal', reserveRadius: 2.0 });
+    this.addProp('prop_lamp', 14.2, -18.8, 0.3, 1.25, { reserveRadius: 0.9 });
+    this.addProp('prop_lamp', -9.4, -21.8, -0.2, 1.25, { reserveRadius: 0.9 });
+    this.crateStack('dress-crate-pad-1', 8.0, -17.2, 1, 0.2);
+    this.crateStack('dress-crate-pad-2', -17.6, -21.6, 1, 0.3);
+    this.addBarrel('dress-barrel-pad-1', -19.1, -20.3);
+    this.addProp('prop_chest', 6.1, -25.2, 0, 1.1, { reserveRadius: 1.0 });
+
+    // Mid-valley dressing: paddock fence, sign, crates and boulders.
+    this.addProp('prop_fence', -21.8, 11.2, 1.18, 1.2, { reserveRadius: 1.1 });
+    this.addProp('prop_fence', -23.6, 13.4, 1.1, 1.2, { reserveRadius: 1.1 });
+    this.addProp('prop_fence', -19.8, 9.0, 1.22, 1.2, { reserveRadius: 1.1 });
+    this.addBarrel('dress-barrel-field-1', -11.0, 13.0);
+    this.crateStack('dress-crate-field-1', 17.2, 21.3, 1, -0.2);
+    this.addProp('prop_sign', -4.9, 33.6, 0.12, 1.0, { reserveRadius: 1.0 });
+    this.addProp('prop_rock', -24.2, 20.4, 0.6, [1.6, 1.5, 1.6], { surface: 'rock', reserveRadius: 1.8 });
+    this.addProp('prop_rock', 25.6, 28.4, 2.1, [1.4, 1.3, 1.4], { surface: 'rock', reserveRadius: 1.6 });
+
+    // Broken dry-stone field walls shape the two farm strips and give waist-high cover.
+    this.buildStoneWall(-37.0, 23.5, -25.5, 25.2);
+    this.buildStoneWall(-21.5, 25.9, -13.4, 25.6);
+    this.buildStoneWall(20.5, 20.2, 29.5, 22.0);
+    this.buildStoneWall(32.6, 22.5, 37.5, 23.4);
+    this.buildStoneWall(-27.5, 38.5, -19.5, 36.0);
+
+    // Telegraph poles march down the road shoulder.
+    this.buildUtilityPoles();
+  }
+
+  private buildWatchtower(x: number, z: number, rotY: number): void {
+    const base = this.heightAt(x, z);
+    const g = new THREE.Group();
+    g.name = 'watchtower';
+    g.position.set(x, base, z);
+    g.rotation.y = rotY;
+
+    const add = (w: number, h: number, d: number, material: THREE.Material, px: number, py: number, pz: number, rz = 0, rx = 0): THREE.Mesh => {
+      const mesh = this.boxMesh(w, h, d, material);
+      mesh.position.set(px, py, pz);
+      mesh.rotation.z = rz;
+      mesh.rotation.x = rx;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      g.add(mesh);
+      return mesh;
+    };
+
+    // Legs and cross-bracing.
+    for (const sx of [-0.95, 0.95]) {
+      for (const sz of [-0.95, 0.95]) add(0.17, 4.7, 0.17, this.mats.metalDark, sx, 2.35, sz);
+    }
+    for (const sz of [-0.99, 0.99]) {
+      add(2.75, 0.085, 0.085, this.mats.metalOlive, 0, 1.9, sz, 0.72);
+      add(2.75, 0.085, 0.085, this.mats.metalOlive, 0, 1.9, sz, -0.72);
+      add(2.75, 0.085, 0.085, this.mats.metalOlive, 0, 3.45, sz, 0.72);
+      add(2.75, 0.085, 0.085, this.mats.metalOlive, 0, 3.45, sz, -0.72);
+    }
+    for (const sx of [-0.99, 0.99]) {
+      add(0.085, 0.085, 2.75, this.mats.metalOlive, sx, 2.68, 0, 0, 0.72);
+      add(0.085, 0.085, 2.75, this.mats.metalOlive, sx, 2.68, 0, 0, -0.72);
+    }
+
+    // Platform, sandbag parapet and roof.
+    add(2.9, 0.16, 2.9, this.mats.hesco, 0, 4.72, 0);
+    add(2.75, 0.66, 0.22, this.mats.sandbag, 0, 5.13, 1.32);
+    add(0.22, 0.66, 2.75, this.mats.sandbag, -1.32, 5.13, 0);
+    add(0.22, 0.66, 2.75, this.mats.sandbag, 1.32, 5.13, 0);
+    add(2.75, 0.2, 0.16, this.mats.sandbagDark, 0, 4.92, -1.3);
+    for (const sx of [-1.22, 1.22]) {
+      for (const sz of [-1.22, 1.22]) add(0.1, 1.75, 0.1, this.mats.metalDark, sx, 5.65, sz);
+    }
+    add(3.3, 0.12, 3.3, this.mats.roof, 0, 6.58, 0, 0.05);
+
+    // Ladder on the rear face.
+    add(0.07, 4.3, 0.07, this.mats.metalOlive, -0.28, 2.35, -1.42);
+    add(0.07, 4.3, 0.07, this.mats.metalOlive, 0.28, 2.35, -1.42);
+    for (let i = 0; i < 9; i++) add(0.56, 0.055, 0.055, this.mats.metalDark, 0, 0.5 + i * 0.46, -1.42);
+
+    // Searchlight on the front rail (shares the generator power state).
+    add(0.08, 0.46, 0.08, this.mats.steel, 0.82, 5.5, 1.16);
+    add(0.44, 0.24, 0.32, this.mats.lamp, 0.82, 5.76, 1.16);
+
+    this.group.add(g);
+
+    for (const sx of [-0.95, 0.95]) {
+      for (const sz of [-0.95, 0.95]) {
+        const p = rotatePoint(x, z, sx, sz, rotY);
+        this.physics.createStaticBox(
+          { x: p.x, y: base + 2.35, z: p.z },
+          { x: 0.1, y: 2.35, z: 0.1 },
+          { rotationY: rotY, surface: 'metal', kind: 'structure' },
+        );
+      }
+    }
+    this.physics.createStaticBox(
+      { x, y: base + 4.8, z },
+      { x: 1.55, y: 0.38, z: 1.55 },
+      { rotationY: rotY, surface: 'wood', kind: 'structure' },
+    );
+    this.physics.createStaticBox(
+      { x, y: base + 6.6, z },
+      { x: 1.65, y: 0.1, z: 1.65 },
+      { rotationY: rotY, surface: 'metal', kind: 'structure' },
+    );
+
+    const lamp = rotatePoint(x, z, 0.82, 1.3, rotY);
+    const light = new THREE.PointLight(0xffd39a, 0, 27, 1.9);
+    light.position.set(lamp.x, base + 5.6, lamp.z);
+    this.group.add(light);
+    this.stationLights.push(light);
+    this.reserve(x, z, 2.7);
+  }
+
+  private buildCamoNet(cx: number, cz: number, width: number, depth: number, rotY: number, baseY: number): void {
+    const g = new THREE.Group();
+    g.name = 'camo-net';
+    g.position.set(cx, baseY, cz);
+    g.rotation.y = rotY;
+
+    const h = 3.2;
+    const hw = width * 0.5;
+    const hd = depth * 0.5;
+    for (const sx of [-hw * 0.94, hw * 0.94]) {
+      for (const sz of [-hd * 0.94, hd * 0.94]) {
+        const pole = new THREE.Mesh(this.unitCylinder, this.mats.pole);
+        pole.scale.set(0.065, h, 0.065);
+        pole.position.set(sx, h * 0.5, sz);
+        pole.castShadow = true;
+        g.add(pole);
+        const p = rotatePoint(cx, cz, sx, sz, rotY);
+        this.physics.createStaticCylinder(
+          { x: p.x, y: baseY + h * 0.5, z: p.z },
+          0.09,
+          h * 0.5,
+          { surface: 'metal', kind: 'structure' },
+        );
+      }
+    }
+
+    const nx = 4;
+    const nz = 3;
+    const grid: Array<[number, number, number]> = [];
+    for (let iz = 0; iz <= nz; iz++) {
+      for (let ix = 0; ix <= nx; ix++) {
+        const u = ix / nx;
+        const v = iz / nz;
+        const sag = Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * 0.42 + (Math.sin(u * 7 + v * 5) * 0.5 + 0.5) * 0.08;
+        grid.push([lerp(-hw, hw, u), h - 0.06 - sag, lerp(-hd, hd, v)]);
+      }
+    }
+    const camo = [new THREE.Color(0x4c593f), new THREE.Color(0x5f6a46), new THREE.Color(0x3a4433), new THREE.Color(0x746c53)];
+    const positions: number[] = [];
+    const colors: number[] = [];
+    for (let iz = 0; iz < nz; iz++) {
+      for (let ix = 0; ix < nx; ix++) {
+        const a = iz * (nx + 1) + ix;
+        const b = a + 1;
+        const c = a + nx + 1;
+        const d = c + 1;
+        const color = camo[(ix * 3 + iz * 5 + ((ix + iz) % 2)) % camo.length];
+        for (const vi of [a, c, b, b, c, d]) {
+          const p = grid[vi];
+          positions.push(p[0], p[1], p[2]);
+          colors.push(color.r, color.g, color.b);
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    const net = new THREE.Mesh(
+      geo,
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 1,
+        metalness: 0,
+        flatShading: true,
+        side: THREE.FrontSide,
+      }),
+    );
+    net.castShadow = true;
+    net.receiveShadow = true;
+    g.add(net);
+    // Underside: the shaded face under the canopy keeps its camo blotches readable.
+    const under = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        side: THREE.BackSide,
+        toneMapped: true,
+      }),
+    );
+    under.material.color.setRGB(1.45, 1.4, 1.25);
+    g.add(under);
+    this.group.add(g);
+  }
+
+  private buildStoneWall(x1: number, z1: number, x2: number, z2: number): void {
+    const len = Math.hypot(x2 - x1, z2 - z1);
+    if (len < 0.5) return;
+    const segs = Math.max(1, Math.round(len / 3.4));
+    const ux = (x2 - x1) / len;
+    const uz = (z2 - z1) / len;
+    const rotY = Math.atan2(-uz, ux);
+    const segLen = len / segs;
+
+    for (let i = 0; i < segs; i++) {
+      const cx = x1 + ux * (i + 0.5) * segLen;
+      const cz = z1 + uz * (i + 0.5) * segLen;
+      const h = 0.92 + ((i * 7) % 3) * 0.07;
+      const base = this.heightAt(cx, cz);
+
+      const body = this.boxMesh(segLen + 0.06, h + 0.35, 0.6, i % 2 === 0 ? this.mats.stone : this.mats.stoneDark);
+      body.position.set(cx, base + h * 0.5 - 0.16, cz);
+      body.rotation.y = rotY + (i % 2 === 0 ? 0.016 : -0.014);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      this.group.add(body);
+
+      const cap = this.boxMesh(segLen * 0.86, 0.13, 0.7, i % 2 === 0 ? this.mats.stoneDark : this.mats.stone);
+      cap.position.set(cx, base + h + 0.04, cz);
+      cap.rotation.y = body.rotation.y + 0.025;
+      cap.castShadow = true;
+      cap.receiveShadow = true;
+      this.group.add(cap);
+
+      this.physics.createStaticBox(
+        { x: cx, y: base + h * 0.5 - 0.1, z: cz },
+        { x: segLen * 0.5, y: h * 0.5 + 0.05, z: 0.3 },
+        { rotationY: rotY, surface: 'rock', kind: 'structure' },
+      );
+      this.reserve(cx, cz, segLen * 0.5 + 0.5);
+    }
+  }
+
+  private buildUtilityPoles(): void {
+    const poles: Array<[number, number]> = [
+      [-4.9, 58.8],
+      [5.4, 49.4],
+      [-4.7, 41.2],
+      [5.6, 32.6],
+      [-5.0, 23.8],
+      [5.3, 14.8],
+    ];
+    const wireMat = new THREE.LineBasicMaterial({ color: 0x1d201f, transparent: true, opacity: 0.7 });
+    let prev: { x: number; y: number; z: number } | null = null;
+    for (const [x, z] of poles) {
+      const base = this.heightAt(x, z);
+      const poleH = 7.4;
+      const pole = this.boxMesh(0.16, poleH, 0.16, this.mats.pole);
+      pole.position.set(x, base + poleH * 0.5, z);
+      pole.castShadow = true;
+      this.group.add(pole);
+      const arm = this.boxMesh(1.55, 0.09, 0.09, this.mats.pole);
+      arm.position.set(x, base + poleH - 0.55, z);
+      arm.rotation.y = 0.35;
+      arm.castShadow = true;
+      this.group.add(arm);
+      this.physics.createStaticCylinder(
+        { x, y: base + poleH * 0.5, z },
+        0.16,
+        poleH * 0.5,
+        { surface: 'wood', kind: 'structure' },
+      );
+      this.reserve(x, z, 0.9);
+
+      const top = { x, y: base + poleH - 0.5, z };
+      if (prev) {
+        for (const off of [-0.45, 0.45]) {
+          const ax = prev.x + off * 0.9;
+          const az = prev.z + off * 0.32;
+          const bx = top.x + off * 0.9;
+          const bz = top.z + off * 0.32;
+          const pts: THREE.Vector3[] = [];
+          for (let k = 0; k <= 8; k++) {
+            const t = k / 8;
+            pts.push(new THREE.Vector3(lerp(ax, bx, t), lerp(prev.y, top.y, t) - Math.sin(t * Math.PI) * 0.75, lerp(az, bz, t)));
+          }
+          const geo = new THREE.BufferGeometry().setFromPoints(pts);
+          this.group.add(new THREE.Line(geo, wireMat));
+        }
+      }
+      prev = top;
+    }
+  }
+
+  /** Sandbag wall using the squad-kit sandbag asset (two stitched bags) over a simple box collider. */
+  private assetSandbagWall(x: number, z: number, rotY = 0): void {
+    const base = this.heightAt(x, z);
+    const g = new THREE.Group();
+    g.position.set(x, base, z);
+    g.rotation.y = rotY;
+    for (const side of [-1, 1]) {
+      const bag = getProp('prop_sandbags');
+      bag.scale.set(0.86, 1.28, 0.95);
+      bag.position.set(side * 0.72, 0, 0);
+      bag.rotation.y = side * 0.03;
+      g.add(bag);
+    }
+    this.group.add(g);
+    this.physics.createStaticBox(
+      { x, y: base + 0.5, z },
+      { x: 1.4, y: 0.5, z: 0.35 },
+      { rotationY: rotY, surface: 'sandbag', kind: 'structure' },
+    );
+    this.reserve(x, z, 2.3);
+  }
+
+  // -------------------------------------------------------------------------
+  // Trees, rocks and ground cover
+  // -------------------------------------------------------------------------
+
+  private buildTrees(): void {
+    const rnd = mulberry32(this.config.seed + 404);
+    const pines: Array<{ x: number; z: number; s: number; rot: number; tint: number }> = [];
+    const dead: Array<{ x: number; z: number; s: number; rot: number; tint: number }> = [];
+    const heroes: Array<{ x: number; z: number; s: number; rot: number }> = [];
+
+    const place = (list: Array<{ x: number; z: number; s: number; rot: number; tint: number }>, max: number, minS: number, maxS: number, densityCut: number, keepChance: number): void => {
+      for (let tries = 0; tries < 3600 && list.length < max; tries++) {
+        const x = (rnd() * 2 - 1) * 100;
+        const z = (rnd() * 2 - 1) * 100;
+        const s = lerp(minS, maxS, rnd());
+        if (this.isBlocked(x, z, s * 0.95)) continue;
+        const density = fbm(x * 0.022 + 4.2, z * 0.022 - 1.8, this.config.seed + 31, 3);
+        if (density < densityCut && rnd() > keepChance) continue;
+        const tint = rnd();
+        list.push({ x, z, s, rot: rnd() * Math.PI * 2, tint });
+        this.reserve(x, z, s * 1.15);
+        const base = this.heightAt(x, z);
+        this.physics.createStaticCylinder(
+          { x, y: base + 1.3 * s, z },
+          0.26 * s,
+          1.3 * s,
+          { surface: 'wood', kind: 'structure', propId: `tree-${list.length}` },
+        );
+      }
+    };
+
+    place(pines, 10, 1.3, 2.1, 0.45, 0.25);
+    place(dead, 4, 1.2, 1.7, 0.44, 0.2);
+
+    // Squad-kit hero trees closer to the play space; cheap and characterful.
+    for (let tries = 0; tries < 1600 && heroes.length < 6; tries++) {
+      const x = (rnd() * 2 - 1) * 82;
+      const z = (rnd() * 2 - 1) * 82;
+      const s = 0.85 + rnd() * 0.4;
+      if (this.isBlocked(x, z, s * 1.3)) continue;
+      const density = fbm(x * 0.025 + 1.3, z * 0.025 + 6.2, this.config.seed + 57, 2);
+      if (density < 0.46 && rnd() > 0.3) continue;
+      heroes.push({ x, z, s, rot: rnd() * Math.PI * 2 });
+      this.reserve(x, z, s * 1.35);
+      const base = this.heightAt(x, z);
+      const holder = new THREE.Group();
+      const model = getProp('prop_tree');
+      model.scale.setScalar(s);
+      holder.add(model);
+      holder.position.set(x, base - 0.04, z);
+      holder.rotation.y = rnd() * Math.PI * 2;
+      this.group.add(holder);
+      this.physics.createStaticCylinder(
+        { x, y: base + 1.5 * s, z },
+        0.3 * s,
+        1.5 * s,
+        { surface: 'wood', kind: 'structure', propId: `hero-tree-${heroes.length}` },
+      );
+    }
+
+    this.addFlora('PineTree_5', pines, { name: 'asset-pines', warmth: 0.05 });
+    this.addFlora('BirchTree_Dead_2', dead, { name: 'asset-dead-trees', warmth: 0.1 });
+
+    // Far tree line: cheap layered cones around the valley rim keep the forest silhouette.
+    const far: Array<{ x: number; z: number; s: number; rot: number; tint: number }> = [];
+    for (let tries = 0; tries < 2600 && far.length < 82; tries++) {
+      const ang = rnd() * Math.PI * 2;
+      const rad = 50 + rnd() * 48;
+      const x = Math.cos(ang) * rad;
+      const z = Math.sin(ang) * rad;
+      const s = 0.95 + rnd() * 0.8;
+      if (this.isBlocked(x, z, s * 1.2)) continue;
+      far.push({ x, z, s, rot: rnd() * Math.PI * 2, tint: rnd() });
+    }
+    if (far.length > 0) {
+      const lower = new THREE.ConeGeometry(1.45, 4.6, 6, 1).translate(0, 2.9, 0);
+      const upper = new THREE.ConeGeometry(1.0, 3.3, 6, 1).translate(0, 5.1, 0);
+      const farGeo = mergeGeometries([lower, upper]);
+      lower.dispose();
+      upper.dispose();
+      if (farGeo) {
+        const farMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, flatShading: true });
+        const mesh = new THREE.InstancedMesh(farGeo, farMat, far.length);
+        mesh.name = 'far-treeline';
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        const dummy = new THREE.Object3D();
+        const cDark = new THREE.Color(0x2f4437);
+        const cLit = new THREE.Color(0x55634a);
+        const color = new THREE.Color();
+        for (let i = 0; i < far.length; i++) {
+          const t = far[i];
+          dummy.position.set(t.x, this.heightAt(t.x, t.z) - 0.25, t.z);
+          dummy.rotation.set(0, t.rot, 0);
+          dummy.scale.setScalar(t.s);
+          dummy.updateMatrix();
+          mesh.setMatrixAt(i, dummy.matrix);
+          color.copy(cDark).lerp(cLit, t.tint);
+          mesh.setColorAt(i, color);
+        }
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        mesh.computeBoundingSphere();
+        this.group.add(mesh);
+      }
+    }
+  }
+
+  private buildRocks(): void {
+    const rnd = mulberry32(this.config.seed + 606);
+    const variants = ['Rock_1', 'Rock_2', 'Rock_3', 'Rock_4', 'Rock_5', 'Rock_Moss_2'];
+    const buckets: Array<Array<{ x: number; z: number; s: number; rot: number; tint: number }>> = variants.map(() => []);
+    const total = 42;
+    let placed = 0;
+    for (let tries = 0; tries < 1600 && placed < total; tries++) {
+      const x = (rnd() * 2 - 1) * 95;
+      const z = (rnd() * 2 - 1) * 95;
+      const s = 1.0 + rnd() * 1.7;
+      if (this.isBlocked(x, z, s * 0.55)) continue;
+      const bucket = buckets[placed % variants.length];
+      bucket.push({ x, z, s, rot: rnd() * Math.PI * 2, tint: rnd() });
+      placed++;
+      this.reserve(x, z, s * 0.65);
+      const base = this.heightAt(x, z);
+      this.physics.createStaticBall(
+        { x, y: base + 0.24 * s, z },
+        0.34 * s,
+        { surface: 'rock', kind: 'structure', propId: `rock-${placed}` },
+      );
+    }
+    for (let v = 0; v < variants.length; v++) {
+      this.addFlora(variants[v], buckets[v], { name: `asset-${variants[v].toLowerCase()}`, warmth: 0.04 });
+    }
   }
 
   /**
-   * Instanced grass tufts and low shrubs add ground detail for a few thousand
-   * triangles. They have no colliders and never block movement or bullets.
+   * Instanced Quaternius grass, wheat, shrubs, stumps and logs plus cheap procedural
+   * tufts. None of these carry colliders; they never block movement or bullets.
    */
   private buildGroundCover(): void {
     const rnd = mulberry32(this.config.seed + 808);
-    const coverMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 1,
-      metalness: 0,
-      flatShading: true,
-      side: THREE.DoubleSide,
-    });
+    const seed = this.config.seed;
 
-    const tufts: Array<{ x: number; z: number; s: number; rot: number; shade: number }> = [];
-    for (let tries = 0; tries < 4200 && tufts.length < 360; tries++) {
-      const x = (rnd() * 2 - 1) * 98;
-      const z = (rnd() * 2 - 1) * 98;
-      if (this.isBlocked(x, z, 0.4)) continue;
-      const density = fbm(x * 0.035 + 11.4, z * 0.035 - 4.6, this.config.seed + 44, 2);
-      if (density < 0.44 && rnd() > 0.3) continue;
-      const s = 0.7 + rnd() * 0.85;
-      tufts.push({ x, z, s, rot: rnd() * Math.PI * 2, shade: rnd() });
+    // --- grass clumps ---------------------------------------------------------
+    const grassShort: Array<{ x: number; z: number; s: number; rot: number; tint: number }> = [];
+    const grassTall: Array<{ x: number; z: number; s: number; rot: number; tint: number }> = [];
+    for (let tries = 0; tries < 2400 && grassShort.length < 26; tries++) {
+      const x = (rnd() * 2 - 1) * 90;
+      const z = (rnd() * 2 - 1) * 90;
+      const s = 0.95 + rnd() * 0.7;
+      if (this.isBlocked(x, z, s * 0.45)) continue;
+      const density = fbm(x * 0.035 + 11.4, z * 0.035 - 4.6, seed + 44, 2);
+      if (density < 0.45 && rnd() > 0.3) continue;
+      grassShort.push({ x, z, s, rot: rnd() * Math.PI * 2, tint: rnd() });
     }
+    for (let tries = 0; tries < 1400 && grassTall.length < 10; tries++) {
+      const x = (rnd() * 2 - 1) * 88;
+      const z = (rnd() * 2 - 1) * 88;
+      const s = 0.95 + rnd() * 0.5;
+      if (this.isBlocked(x, z, s * 0.5)) continue;
+      const density = fbm(x * 0.03 - 3.1, z * 0.03 + 5.8, seed + 91, 2);
+      if (density < 0.5 && rnd() > 0.3) continue;
+      grassTall.push({ x, z, s, rot: rnd() * Math.PI * 2, tint: rnd() });
+    }
+    this.addFlora('Grass_Short', grassShort, { name: 'asset-grass-short', doubleSided: true, castShadow: false, yOffset: -0.02, warmth: 0.18 });
+    this.addFlora('Grass_2', grassTall, { name: 'asset-grass-tall', doubleSided: true, castShadow: false, yOffset: -0.02, warmth: 0.2 });
 
-    const parts = [
+    // --- wheat in the two farm strips ---------------------------------------
+    const wheat: Array<{ x: number; z: number; s: number; rot: number; tint: number }> = [];
+    const wheatClusters: Array<[number, number, number]> = [
+      [-28.5, 28.5, 5.5],
+      [-22.5, 31.0, 4.5],
+      [-18.0, 22.5, 4.2],
+      [24.0, 24.5, 4.6],
+      [29.0, 26.0, 4.4],
+    ];
+    for (let i = 0; i < 14; i++) {
+      const [cx, cz, rad] = wheatClusters[i % wheatClusters.length];
+      for (let tries = 0; tries < 10; tries++) {
+        const ang = rnd() * Math.PI * 2;
+        const d = Math.sqrt(rnd()) * rad;
+        const x = cx + Math.cos(ang) * d;
+        const z = cz + Math.sin(ang) * d;
+        if (this.isBlocked(x, z, 0.3)) continue;
+        wheat.push({ x, z, s: 0.9 + rnd() * 0.35, rot: rnd() * Math.PI * 2, tint: rnd() });
+        break;
+      }
+    }
+    this.addFlora('Wheat', wheat, { name: 'asset-wheat', doubleSided: true, castShadow: false, yOffset: -0.02, warmth: 0.15 });
+
+    // --- shrubs, stumps and fallen logs -------------------------------------
+    const bushes: Array<{ x: number; z: number; s: number; rot: number; tint: number }> = [];
+    for (let tries = 0; tries < 1600 && bushes.length < 13; tries++) {
+      const x = (rnd() * 2 - 1) * 92;
+      const z = (rnd() * 2 - 1) * 92;
+      const s = 0.75 + rnd() * 0.65;
+      if (this.isBlocked(x, z, s * 1.05)) continue;
+      bushes.push({ x, z, s, rot: rnd() * Math.PI * 2, tint: rnd() });
+      this.reserve(x, z, s * 0.6);
+    }
+    this.addFlora('Bush_2', bushes, { name: 'asset-bushes', yOffset: -0.03, warmth: 0.05 });
+
+    const stumps: Array<{ x: number; z: number; s: number; rot: number; tint: number }> = [];
+    const logs: Array<{ x: number; z: number; s: number; rot: number; tint: number }> = [];
+    for (let tries = 0; tries < 900 && stumps.length < 4; tries++) {
+      const x = (rnd() * 2 - 1) * 90;
+      const z = (rnd() * 2 - 1) * 90;
+      if (this.isBlocked(x, z, 0.7)) continue;
+      stumps.push({ x, z, s: 1.0 + rnd() * 0.4, rot: rnd() * Math.PI * 2, tint: rnd() });
+      this.reserve(x, z, 0.8);
+    }
+    for (let tries = 0; tries < 900 && logs.length < 3; tries++) {
+      const x = (rnd() * 2 - 1) * 88;
+      const z = (rnd() * 2 - 1) * 88;
+      if (this.isBlocked(x, z, 1.2)) continue;
+      logs.push({ x, z, s: 1.05 + rnd() * 0.35, rot: rnd() * Math.PI * 2, tint: rnd() });
+      this.reserve(x, z, 1.4);
+    }
+    this.addFlora('TreeStump', stumps, { name: 'asset-stumps', yOffset: -0.02, warmth: 0.04 });
+    this.addFlora('WoodLog', logs, { name: 'asset-logs', yOffset: -0.02, warmth: 0.04 });
+
+    // --- cheap procedural tufts fill the remaining ground -------------------
+    const tufts: Array<{ x: number; z: number; s: number; rot: number; shade: number }> = [];
+    for (let tries = 0; tries < 4200 && tufts.length < 220; tries++) {
+      const x = (rnd() * 2 - 1) * 96;
+      const z = (rnd() * 2 - 1) * 96;
+      if (this.isBlocked(x, z, 0.35)) continue;
+      const density = fbm(x * 0.035 + 11.4, z * 0.035 - 4.6, seed + 44, 2);
+      if (density < 0.44 && rnd() > 0.3) continue;
+      tufts.push({ x, z, s: 0.7 + rnd() * 0.85, rot: rnd() * Math.PI * 2, shade: rnd() });
+    }
+    const tuftParts = [
       new THREE.ConeGeometry(0.12, 0.64, 3, 1, true).translate(0, 0.32, 0),
       new THREE.ConeGeometry(0.09, 0.5, 3, 1, true).rotateZ(0.42).translate(0.15, 0.25, 0.05),
       new THREE.ConeGeometry(0.1, 0.54, 3, 1, true).rotateZ(-0.4).rotateX(0.25).translate(-0.14, 0.27, -0.05),
     ];
-    const tuftGeo = mergeGeometries(parts) ?? parts[0];
-    parts.forEach((part) => part.dispose());
-
+    const tuftGeo = mergeGeometries(tuftParts) ?? tuftParts[0];
+    tuftParts.forEach((part) => part.dispose());
     if (tufts.length > 0) {
+      const coverMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 1,
+        metalness: 0,
+        flatShading: true,
+        side: THREE.DoubleSide,
+      });
       const mesh = new THREE.InstancedMesh(tuftGeo, coverMat, tufts.length);
       mesh.name = 'grass-tufts';
       mesh.receiveShadow = true;
@@ -1272,40 +1865,6 @@ export class Environment {
       mesh.computeBoundingSphere();
       this.group.add(mesh);
     }
-
-    const bushes: Array<{ x: number; z: number; s: number; rotY: number; shade: number }> = [];
-    for (let tries = 0; tries < 1200 && bushes.length < 72; tries++) {
-      const x = (rnd() * 2 - 1) * 96;
-      const z = (rnd() * 2 - 1) * 96;
-      const s = 0.55 + rnd() * 0.8;
-      if (this.isBlocked(x, z, s * 1.15)) continue;
-      bushes.push({ x, z, s, rotY: rnd() * Math.PI * 2, shade: rnd() });
-    }
-    if (bushes.length === 0) return;
-
-    const bushGeo = new THREE.IcosahedronGeometry(0.58, 1);
-    const bush = new THREE.InstancedMesh(bushGeo, coverMat, bushes.length);
-    bush.name = 'shrubs';
-    bush.castShadow = true;
-    bush.receiveShadow = true;
-    const dummy = new THREE.Object3D();
-    const cA = new THREE.Color(0x435b41);
-    const cB = new THREE.Color(0x77855a);
-    const c = new THREE.Color();
-    for (let i = 0; i < bushes.length; i++) {
-      const b = bushes[i];
-      dummy.position.set(b.x, this.heightAt(b.x, b.z) + b.s * 0.28, b.z);
-      dummy.rotation.set(0, b.rotY, 0);
-      dummy.scale.set(b.s * 1.15, b.s * 0.72, b.s);
-      dummy.updateMatrix();
-      bush.setMatrixAt(i, dummy.matrix);
-      c.copy(cA).lerp(cB, b.shade);
-      bush.setColorAt(i, c);
-    }
-    bush.instanceMatrix.needsUpdate = true;
-    if (bush.instanceColor) bush.instanceColor.needsUpdate = true;
-    bush.computeBoundingSphere();
-    this.group.add(bush);
   }
 
   // -------------------------------------------------------------------------

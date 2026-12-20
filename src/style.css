@@ -1416,6 +1416,95 @@ kbd {
   animation: damageflash 0.32s ease-out;
 }
 
+/* Zero-HUD play: the field of view holds only the world, the weapon and the hurt vignette. */
+.hud.is-clean > .hud-top,
+.hud.is-clean > .hud-bottom,
+.hud.is-clean > .hud-crosshair,
+.hud.is-clean > .hud-hitmarker,
+.hud.is-clean > .hud-vehicle-prompt,
+.hud.is-clean > .hud-toast {
+  display: none !important;
+}
+
+.hud.is-clean.is-critical::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(140, 16, 8, 0) 42%, rgba(165, 24, 12, 0.52) 100%);
+  animation: criticalpulse 1.5s ease-in-out infinite;
+}
+
+@keyframes criticalpulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 0.85; }
+}
+
+/* Sniper optic: a round scope view with a fine crosshair, shown only at full ADS. */
+.hud-scope {
+  display: none;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.hud.is-clean.is-scoped > .hud-scope {
+  display: block;
+}
+
+.hud-scope::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle 37vh at 50% 50%, rgba(8, 14, 14, 0) 0, rgba(8, 14, 14, 0) 80%, rgba(4, 8, 8, 0.5) 95%, #010202 100%);
+}
+
+.hud-scope i {
+  position: absolute;
+  background: rgba(6, 9, 9, 0.82);
+  box-shadow: 0 0 0 0.5px rgba(225, 235, 225, 0.22);
+}
+
+.hud-scope .scope-h {
+  left: calc(50% - 37vh);
+  right: calc(50% - 37vh);
+  top: 50%;
+  height: 1px;
+}
+
+.hud-scope .scope-v {
+  top: calc(50% - 37vh);
+  bottom: calc(50% - 37vh);
+  left: 50%;
+  width: 1px;
+}
+
+.hud-scope .scope-h::before,
+.hud-scope .scope-h::after {
+  content: '';
+  position: absolute;
+  top: -2px;
+  width: 1px;
+  height: 5px;
+  background: rgba(6, 9, 9, 0.85);
+}
+
+.hud-scope .scope-h::before { left: 39%; }
+.hud-scope .scope-h::after { right: 39%; }
+
+.hud-scope b {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: #d84a30;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+}
+
 @keyframes damageflash {
   0% {
     opacity: 1;

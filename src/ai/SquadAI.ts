@@ -66,6 +66,8 @@ const FRIENDLY_PALETTE: SoldierPalette = {
 interface SquadMember {
   id: string;
   name: string;
+  /** Fixed roster index used to assign fireteam roles (base of fire / bounding). */
+  index: number;
   slotX: number;
   slotZ: number;
   spawnX: number;
@@ -106,6 +108,9 @@ interface SquadMember {
   animMove: number;
   deathT: number;
   fallSide: number;
+  /** Engage-order bound objective inside the squad-level flank plan. */
+  boundGoal: Vector3Like | null;
+  boundRound: number;
 }
 
 const ORDER_LABELS: Record<SquadOrder, string> = {
@@ -142,15 +147,22 @@ export class SquadManager {
   private readonly members: SquadMember[] = [];
   private readonly pendingEvents: SquadEvent[] = [];
   private knownContact: Vector3Like | null = null;
+  // Engage-order bounding overwatch: one member is the base of fire while the
+  // others bound to flank cover; the base role rotates so the whole team advances.
+  private engageClock = 0;
+  private engageBase = 0;
+  private engageRound = 0;
 
   constructor(private readonly world: AIWorld) {
     const texture = createMarkerTexture('#7fe0b0');
-    for (const spawn of SQUAD_SPAWNS) {
+    for (let i = 0; i < SQUAD_SPAWNS.length; i++) {
+      const spawn = SQUAD_SPAWNS[i];
       const model = createSoldierModel(FRIENDLY_PALETTE, texture);
       this.world.scene.add(model.group);
       this.members.push({
         id: spawn.id,
         name: spawn.name,
+        index: i,
         slotX: spawn.slotX,
         slotZ: spawn.slotZ,
         spawnX: spawn.spawnX,
@@ -191,6 +203,8 @@ export class SquadManager {
         animMove: 0,
         deathT: 0,
         fallSide: Math.random() < 0.5 ? -1 : 1,
+        boundGoal: null,
+        boundRound: -1,
       });
     }
     this.reset({ x: 0, y: this.world.heightAt(0, 56), z: 56 }, 0);
@@ -250,6 +264,9 @@ export class SquadManager {
   reset(playerFeet: Vector3Like, playerYaw: number): void {
     this.pendingEvents.length = 0;
     this.knownContact = null;
+    this.engageClock = 0;
+    this.engageBase = 0;
+    this.engageRound = 0;
     const rightX = Math.cos(playerYaw);
     const rightZ = -Math.sin(playerYaw);
     const backX = Math.sin(playerYaw);
@@ -291,6 +308,8 @@ export class SquadManager {
       m.animMove = 0;
       m.deathT = 0;
       m.fallSide = Math.random() < 0.5 ? -1 : 1;
+      m.boundGoal = null;
+      m.boundRound = -1;
       m.model.group.visible = true;
       m.model.group.rotation.z = 0;
       m.model.group.position.set(m.feet.x, m.feet.y, m.feet.z);
@@ -310,6 +329,8 @@ export class SquadManager {
       m.pathGoalZ = Number.NaN;
       m.inCover = false;
       m.coverPos = null;
+      m.boundGoal = null;
+      m.boundRound = -1;
       m.searchTimer = 0;
 
       if (order === 'move' && !destination) {
@@ -341,6 +362,40 @@ export class SquadManager {
         m.scanYaw = m.yaw;
       }
       m.status = ORDER_LABELS[order];
+    }
+    if (order === 'engage') {
+      const first = this.members.find((m) => m.alive);
+      this.engageBase = first ? first.index : 0;
+      this.engageClock = 0;
+      this.engageRound++;
+    }
+  }
+
+  /** Picks the next living member as base of fire when the current one is down. */
+  private ensureEngageBase(): void {
+    const base = this.members.find((m) => m.index === this.engageBase);
+    if (base && base.alive) return;
+    const next = this.members.find((m) => m.alive);
+    if (next) this.engageBase = next.index;
+  }
+
+  /** Rotates who lays down base of fire and starts a fresh round of bounds. */
+  private rotateEngageBase(): void {
+    const alive = this.members.filter((m) => m.alive);
+    if (alive.length === 0) return;
+    const cur = alive.findIndex((m) => m.index === this.engageBase);
+    this.engageBase = alive[(cur + 1) % alive.length].index;
+    this.engageRound++;
+    this.engageClock = 0;
+    for (const m of alive) {
+      m.boundGoal = null;
+      m.boundRound = -1;
+      m.coverPos = null;
+      m.inCover = false;
+      m.path = [];
+      m.pathIndex = 0;
+      m.repathTimer = 0;
+      m.burstLeft = 0;
     }
   }
 
@@ -386,6 +441,25 @@ export class SquadManager {
   // -------------------------------------------------------------------------
 
   update(dt: number, time: number, player: SquadPlayerView, hostileTargets: CombatTarget[]): void {
+    // Rotate the base-of-fire role while the squad is executing an engage order.
+    let engaging = false;
+    let engageContact = false;
+    for (const m of this.members) {
+      if (!m.alive || m.order !== 'engage') continue;
+      engaging = true;
+      if (m.targetId) engageContact = true;
+    }
+    if (engaging) {
+      this.ensureEngageBase();
+      this.engageClock += dt;
+      if (this.engageClock > 7.5) {
+        if (engageContact) this.rotateEngageBase();
+        else this.engageClock = 0;
+      }
+    } else {
+      this.engageClock = 0;
+    }
+
     for (const m of this.members) {
       if (!m.alive) {
         this.updateDeath(m, dt);
@@ -555,21 +629,76 @@ export class SquadManager {
   }
 
   private engageBehavior(m: SquadMember, dt: number, time: number, visible: CombatTarget | null): void {
-    if (visible) {
-      m.searchTimer = 0;
+    const threat: Vector3Like | null =
+      (visible ? visible.feet : null) ?? this.knownContact ?? m.threatPos ?? m.lastTargetPos ?? null;
 
-      if (!m.coverPos) {
-        const cover = this.world.nav.findCover(m.feet, visible.feet, 15);
-        if (cover) {
-          m.coverPos = cover;
-          m.inCover = Math.hypot(cover.x - m.feet.x, cover.z - m.feet.z) < 1.2;
-          m.path = [];
-          m.repathTimer = 0;
+    if (visible) m.searchTimer = 0;
+
+    if (threat) {
+      const dist = Math.hypot(threat.x - m.feet.x, threat.z - m.feet.z);
+      const isBase = m.index === this.engageBase;
+
+      if (isBase) {
+        // Base of fire: hold cover with a line of fire, suppress the threat.
+        if (!m.coverPos) {
+          const cover = this.world.nav.findCover(m.feet, threat, 12);
+          if (cover) {
+            m.coverPos = cover;
+            m.inCover = Math.hypot(cover.x - m.feet.x, cover.z - m.feet.z) < 1.2;
+            m.path = [];
+            m.repathTimer = 0;
+          }
+        }
+        if (m.coverPos && !m.inCover) {
+          const arrived = this.moveToward(m, m.coverPos, 4.8, dt);
+          this.setStatus(m, 'TAKING COVER');
+          if (arrived || Math.hypot(m.coverPos.x - m.feet.x, m.coverPos.z - m.feet.z) < 1.2) {
+            m.feet.x = m.coverPos.x;
+            m.feet.z = m.coverPos.z;
+            m.feet.y = this.world.heightAt(m.feet.x, m.feet.z);
+            m.inCover = true;
+            m.path = [];
+            m.pathIndex = 0;
+            m.repathTimer = 0.3;
+            m.speedNow = 0;
+          }
+          return;
+        }
+        m.speedNow = 0;
+        m.inCover = Boolean(m.coverPos);
+        m.yaw = turnYaw(m.yaw, Math.atan2(threat.x - m.feet.x, threat.z - m.feet.z), dt, 9);
+        if (visible) {
+          this.tryShoot(m, visible);
+          this.setStatus(m, 'SUPPRESSING');
+        } else if (dist < 44) {
+          this.trySuppress(m, dt, threat);
+          this.setStatus(m, 'BASE OF FIRE');
+        } else {
+          this.setStatus(m, 'HOLDING');
+        }
+        return;
+      }
+
+      // Maneuver element: bound to close flank cover around the threat.
+      if (!m.boundGoal || m.boundRound !== this.engageRound) {
+        const goal = this.flankGoalFor(m, threat);
+        m.boundGoal = goal;
+        m.boundRound = this.engageRound;
+        m.coverPos = goal;
+        m.inCover = Math.hypot(goal.x - m.feet.x, goal.z - m.feet.z) < 1.2;
+        m.path = [];
+        m.pathIndex = 0;
+        m.repathTimer = 0;
+        m.burstLeft = 0;
+        if (m.inCover) {
+          m.feet.x = goal.x;
+          m.feet.z = goal.z;
+          m.feet.y = this.world.heightAt(goal.x, goal.z);
         }
       }
 
-      if (m.coverPos && !m.inCover) {
-        const arrived = this.moveToward(m, m.coverPos, 4.9, dt);
+      if (!m.inCover && m.coverPos) {
+        const arrived = this.moveToward(m, m.coverPos, 5.2, dt);
         if (arrived || Math.hypot(m.coverPos.x - m.feet.x, m.coverPos.z - m.feet.z) < 1.2) {
           m.feet.x = m.coverPos.x;
           m.feet.z = m.coverPos.z;
@@ -577,31 +706,33 @@ export class SquadManager {
           m.inCover = true;
           m.path = [];
           m.pathIndex = 0;
+          m.repathTimer = 0.3;
+          m.speedNow = 0;
         }
-        this.setStatus(m, 'TAKING COVER');
-        return;
+        m.burstLeft = 0;
+        this.setStatus(m, 'FLANKING');
+        if (!m.inCover) return;
       }
 
-      this.holdAndShoot(m, dt, visible);
-      this.setStatus(m, 'CONTACT');
+      m.speedNow = 0;
+      m.yaw = turnYaw(m.yaw, Math.atan2(threat.x - m.feet.x, threat.z - m.feet.z), dt, 9);
+      if (visible) {
+        this.tryShoot(m, visible);
+        this.setStatus(m, 'FLANK FIRE');
+      } else if (dist < 44) {
+        this.trySuppress(m, dt, threat);
+        this.setStatus(m, 'BOUND AT COVER');
+      } else {
+        this.setStatus(m, 'SEARCHING');
+      }
       return;
     }
 
-    // No visual on a hostile: push toward the threat area, then search.
-    const goal = this.knownContact ?? m.threatPos ?? m.lastTargetPos;
-    if (goal) {
-      const dist = Math.hypot(goal.x - m.feet.x, goal.z - m.feet.z);
-      if (dist > 4.5) {
-        this.moveToward(m, goal, 4.3, dt);
-        m.scanYaw = Math.atan2(goal.x - m.feet.x, goal.z - m.feet.z);
-        m.searchTimer = 0;
-        this.setStatus(m, 'ADVANCING');
-        return;
-      }
-    }
-
+    // No contact at all: search the area, then relax back to formation.
     m.coverPos = null;
     m.inCover = false;
+    m.boundGoal = null;
+    m.boundRound = -1;
     m.searchTimer += dt;
     const sweep = m.scanYaw + Math.sin(time * 1.4 + m.scanPhase) * 0.8;
     m.yaw = turnYaw(m.yaw, sweep, dt, 2.6);
@@ -622,6 +753,60 @@ export class SquadManager {
       m.scanYaw = m.yaw;
       this.setStatus(m, 'FOLLOWING');
     }
+  }
+
+  /** Flank cover for a bounding squad member: a cover cell off the threat's shoulder. */
+  private flankGoalFor(m: SquadMember, threat: Vector3Like): Vector3Like {
+    const dx = m.feet.x - threat.x;
+    const dz = m.feet.z - threat.z;
+    const dist = Math.hypot(dx, dz);
+    const baseAngle = Math.atan2(dz, dx);
+    const side = ((m.index % 2 === 0 ? 1 : -1) * (this.engageRound % 2 === 0 ? 1 : -1));
+    const theta = baseAngle + side * (0.68 + Math.min(this.engageRound, 3) * 0.12);
+    const reach = clamp((dist > 1 ? dist * 0.9 : 12) - Math.min(this.engageRound, 3) * 2, 6, 19);
+    const gx = clamp(threat.x + Math.cos(theta) * reach, -48, 48);
+    const gz = clamp(threat.z + Math.sin(theta) * reach, -42, 64);
+    const raw = { x: gx, y: this.world.heightAt(gx, gz), z: gz };
+    const snapped = this.world.nav.nearestWalkable(raw, 8) ?? raw;
+    const cover = this.world.nav.findCover(snapped, threat, 8);
+    return cover ?? snapped;
+  }
+
+  /** Area-suppression bursts at the last known threat; no damage is applied. */
+  private trySuppress(m: SquadMember, dt: number, point: Vector3Like): void {
+    if (m.reloadTimer > 0) return;
+    m.fireTimer -= dt;
+    const aimPoint = { x: point.x, y: point.y + 1.08, z: point.z };
+    const eye = { x: m.feet.x, y: m.feet.y + 1.58, z: m.feet.z };
+    if (m.burstLeft <= 0) {
+      if (m.fireTimer > 0) return;
+      if (!this.world.perception.hasLineOfSight(eye, aimPoint)) return;
+      m.burstLeft = 3 + Math.floor(Math.random() * 2);
+      m.fireTimer = 0.06;
+      return;
+    }
+    if (m.fireTimer > 0) return;
+    const s = Math.sin(m.yaw);
+    const c = Math.cos(m.yaw);
+    const muzzle = { x: m.feet.x + s * 0.6 + c * 0.2, y: m.feet.y + 1.42, z: m.feet.z + c * 0.6 - s * 0.2 };
+    if (!this.world.perception.hasLineOfSight(muzzle, aimPoint)) {
+      m.burstLeft = 0;
+      return;
+    }
+    m.burstLeft--;
+    m.fireTimer = m.burstLeft > 0 ? 0.12 + Math.random() * 0.04 : 0.6 + Math.random() * 0.6;
+    m.roundsLeft--;
+    if (m.roundsLeft <= 0) {
+      m.roundsLeft = 30;
+      m.reloadTimer = 2.4;
+      m.burstLeft = 0;
+    }
+    const aim: Vector3Like = {
+      x: aimPoint.x + (Math.random() - 0.5) * 2.6,
+      y: aimPoint.y + (Math.random() * 1.1 - 0.25),
+      z: aimPoint.z + (Math.random() - 0.5) * 2.6,
+    };
+    this.pendingEvents.push({ type: 'shot', memberId: m.id, from: muzzle, to: aim, hit: false, targetId: '' });
   }
 
   private holdAndShoot(m: SquadMember, dt: number, target: CombatTarget): void {
@@ -672,7 +857,8 @@ export class SquadManager {
     if (m.speedNow > 0.5) hitChance *= 0.45;
     if (target.speed > 1.2) hitChance *= 0.82;
     if (target.sprinting) hitChance *= 0.85;
-    hitChance = clamp(hitChance, 0.05, 0.68);
+    if (m.inCover) hitChance *= 1.12;
+    hitChance = clamp(hitChance, 0.05, 0.7);
 
     const hit = Math.random() < hitChance;
     const headshot = hit && Math.random() < 0.07;

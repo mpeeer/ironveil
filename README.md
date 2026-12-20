@@ -1,8 +1,8 @@
-# IRONVEIL — Tactical Milsim (Combined Arms Build 0.5)
+# IRONVEIL — Tactical Milsim (Tactical Rework Build 0.6)
 
-A lightweight, single-player 3D tactical military sandbox for the browser, inspired by Arma 3 and built with a stylized faceted low-poly look. Everything in the world is generated in code: terrain, cover, structures, soldiers, vehicles, aircraft and sound. There are no external 3D models or audio files.
+A lightweight, single-player 3D tactical military sandbox for the browser, inspired by Arma 3 and built with a stylized faceted low-poly look. Terrain, structures, cover, vehicles, aircraft and sound are generated in code; weapons, trees, rocks, ground cover and field props come from CC0 low-poly asset packs (see **Assets and credits**).
 
-This build adds **close air support (Viper 1)**, a **faceted flat-shaded low-poly art pass** (per-face terrain colours, drifting clouds, distant ridge silhouettes, 150 trees, 66 rocks, grass and shrubs), **a wider 10-soldier garrison**, **five operations**, and the combined-arms roster: **five weapon classes and grenades**, **first/third-person cameras**, **drivable vehicles (including a tank and helicopter)**, a **day/night cycle with weather**, and **main menu / settings / controls / inventory screens**.
+This build is a **tactical rework**: **zero-HUD play** (just the weapon viewmodel, a damage vignette and a sniper optic), **CC0 asset weapons, flora and props** for a rebuilt dusk valley, and **fireteam AI** that fights with **bounding overwatch, flanking bounds and base-of-fire suppression**. It keeps the combined-arms roster from build 0.5: close air support (Viper 1), five weapon classes and grenades, first/third-person cameras, drivable vehicles (including a tank and helicopter), a day/night cycle with weather, five operations, and main menu / settings / controls / inventory screens.
 
 ## Run it
 
@@ -37,8 +37,8 @@ Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operati
 
 ## What is playable now
 
-- **Island valley and station:** procedural low-poly terrain, relay station K-7, helipad, containers, cover, trees, rocks, road, destructible crates and barrels, and a supply cache.
-- **Weapons (keys `1`–`5`):** MK18 carbine, MP5 submachine gun, M249 light machine gun, M40 marksman rifle (scoped), and M9 sidearm. Each has its own low-poly view model, magazine, reload time, fire rate, recoil, spread, ADS zoom and reload/raise/recoil animation. `B` changes fire mode, `R` reloads.
+- **Island valley and station:** procedural low-poly terrain reworked for a late-afternoon dusk, relay station K-7, helipad, containers and cover, guard towers with searchlights wired to the generator, camouflage nets over the supply point and briefing table, broken dry-stone field walls, farm strips with wheat, telegraph poles with wires, road shoulder and tyre ruts, checkpoint props, CC0 pine and dead trees, rocks, grass, shrubs, stumps and logs, asset crates, barrels, sandbags, generator, terminal, lamps and signs (every barrel and crate is destructible), and a supply cache.
+- **Weapons (keys `1`–`5`):** MK18 carbine, MP5 submachine gun, M249 light machine gun, M40 marksman rifle (scoped), and M9 sidearm. Each uses a CC0 Quaternius low-poly mesh with gloved hands and sleeves, and has its own magazine, reload time, fire rate, recoil, spread, ADS zoom and reload/raise/recoil animation. Aiming down sights brings the weapon up centred over its top rail, with the eye just above it so the front sight points at the centre of the screen; the M40 shows a round scope view with a fine crosshair. `B` changes fire mode, `R` reloads.
 - **Grenades (`G`):** thrown fragmentation grenades bounce on terrain, explode after a short fuse and hurt everyone and every vehicle in the blast radius. Carry 4; the supply cache refills them.
 - **Ballistics:** simulated projectiles with gravity drop, swept raycasts, surface effects, thin-cover penetration, destructible props, barrel chain reactions and explosions. Vehicle hulls can be shot and destroyed.
 - **Cameras (`V`):** first-person and third-person on foot (with a visible low-poly operator body). Aiming down sights always uses the sights. Vehicles use a chase camera.
@@ -49,7 +49,7 @@ Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operati
   - UH-1V utility helicopter: `W`/`S` forward and back, `A`/`D` yaw, `Space` climb, `C` or `Ctrl` descend. Land before exiting. Hard landings and collisions damage the hull.
   - Every vehicle has health, terrain-following or flight tilt, engine or rotor audio, grayscale-on-destruction wrecks, dust trails, and markers on the tactical map.
 - **Close air support (`T`):** two Viper 1 A-10 gun runs per operation. Open the tactical map, move the cursor to a hostile, convoy or strongpoint, and press `T`. A jet makes a fixed strafing pass with cannon tracers, explosions, area damage and audio. Target range is 22–165 m, a 36 s rearm cooldown starts when the run is tasked (about 31 s between sorties), and targets within 22 m of you are rejected. When the cursor is on or beside a hostile vehicle, the run tracks it; hull damage is limited to hostile vehicles. Outside the map, `T` re-tasks the current waypoint. The map side panel shows sorties, cooldown and run status; narrow screens show a compact CAS strip instead.
-- **Hostile AI (10 soldiers)** and **Bravo squad (3 soldiers)** with cover, suppression of sight, radio call-outs, bursts, follow / hold / move / engage orders (the Move order uses your map waypoint when one is set). The road convoy (armed LTV and truck) patrols the valley road north of the staging camp. Alerted lookouts have a 46 m sight range, shorter than the distance from the garrison to the insertion point, so a firefight in the valley does not become crossfire on the staging area.
+- **Hostile AI (10 soldiers in two fireteams)** and **Bravo squad (3 soldiers)** with cover, radio call-outs and bursts. Hostiles carry the asset carbine and fight with **bounding overwatch**: the element that spots the contact becomes the base of fire (takes cover and suppresses, with longer bursts and lower accuracy), while the other element bounds in pairs to flank cover off the contact's shoulder. Bounds zig-zag to alternate sides and close the range; roles swap when a bound is set or its timer runs out. Freshly alerted troops relay the contact one hop to their neighbours, and when sight is lost the teams keep pressing the last known position before searching and standing down. Bravo's **engage** order runs the same idea on a smaller scale: one member is the base of fire while the others bound to flank cover, and the base role rotates. Follow / hold / move / engage orders are issued with `Q` (the Move order uses your map waypoint when one is set). The road convoy (armed LTV and truck) patrols the valley road north of the staging camp. Alerted lookouts have a 46 m sight range, shorter than the distance from the garrison to the insertion point, so a firefight in the valley does not become crossfire on the staging area.
 - **Tactical map (`Tab` local / `M` overview):** overhead map with relief, grid references, objective route, player, squad, last-known hostiles, vehicles, waypoint, cursor, close-air-support tasking and a force-status side panel. `-`/`+` or the wheel zooms. Left mouse places a waypoint; `T` tasks air support at the cursor. The simulation pauses while the map is open.
 - **Inventory (`I`):** lists all five weapon slots with magazine and reserve ammo, plus grenades, medkits, health and current vehicle. Keys `1`–`5` switch weapons while it is open.
 - **Operations:** choose from five missions in **Operations** on the main menu:
@@ -61,7 +61,7 @@ Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operati
 - **Main menu and pause menu:** Deploy, Operations, Settings, Controls. Pause has Resume, Restart, Settings and Main Menu. Every listed button performs its action.
 - **Settings** (saved in `localStorage`): mouse sensitivity, field of view, invert Y, master volume, sun shadows on/off, render scale 0.5–1.0. Changes apply immediately.
 - **Day/night cycle and weather:** a full 24-hour day lasts 24 real minutes (`DAY_SECONDS` in `main.ts`). Sun position, sky colours, fog, light intensity and exposure blend through sunrise, day, sunset and night. Stars fade in at night. Weather cycles between clear, hazy and overcast, changing fog density and light.
-- **HUD:** objective tracker, compass, threat banner, health, stamina, medkits, grenades, squad count, weapon or turret panel with slot row, vehicle panel with speed and hull bar, vehicle enter prompt, interaction prompt, hit marker, damage flash, and a live low-poly render readout (triangles and FPS).
+- **Zero-HUD play:** in the field the screen shows only the weapon viewmodel. The objective tracker, compass, threat banner, health, stamina, medkits, grenades, squad count, weapon and vehicle panels, prompts, hit marker, toasts and crosshair are hidden. A red damage vignette pulses at the screen edges when hit, with a stronger pulse below 34% health, and the sniper optic appears only at full aim. Main menu, pause, settings, controls, operations, tactical map, inventory, command menu and after-action reports still work.
 - **Audio:** synthesized footsteps, gunfire, turret and cannon fire, reloads, impacts, explosions, radio cues, wind, engine and rotor loops, panned world gunfire.
 
 ## Controls
@@ -89,6 +89,18 @@ Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operati
 | `I` | Inventory |
 | `Esc` | Pause, settings, main menu |
 
+## Assets and credits
+
+All third-party models are CC0 (public domain) and stored under `public/assets/models/`:
+
+| Pack | Author | Used for | Link |
+| --- | --- | --- | --- |
+| Ultimate Gun Pack | Quaternius | Five first-person weapons and the carbine carried by soldiers | [OpenGameArt](https://opengameart.org/content/low-poly-guns-pack) |
+| Ultimate Nature Pack | Quaternius | Pine and dead trees, rocks, bushes, grass, wheat, stumps and logs | [OpenGameArt](https://opengameart.org/content/low-poly-nature-pack-1) |
+| Low-poly Squad Kit 1.0 | Toolbench | Sandbags, crates, barrels, generator, terminal, lamps, signs, fences, pipes, chest, table, chair, tree, rock | [Toolbench](https://toolbenchdev.com/gamedev/cc0-game-assets/low-poly-squad-kit) |
+
+`scripts/convert-assets.py` bakes the gun and flora OBJ sources into `guns.json` and `flora.json` (vertex-coloured, flat shaded); squad-kit GLBs load through `GLTFLoader` and are recoloured at load. See [public/assets/models/LICENSES.md](public/assets/models/LICENSES.md) for the full licence notes.
+
 ## Library stack
 
 | Concern | Library | Why |
@@ -108,6 +120,8 @@ Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operati
 ```
 src/
 ├── main.ts                  # Game loop, state machine, player controller, operations, orchestration
+├── assets/
+│   └── AssetLibrary.ts      # Loads baked gun/flora JSON and squad-kit GLBs; shared gun, flora and prop factories
 ├── core/
 │   ├── Renderer.ts          # Scene, day/night sky, stars, lights, camera rigs, quality, view-model attachment
 │   ├── Physics.ts           # Rapier wrapper: colliders, character controller, raycasts, query refresh
@@ -122,8 +136,8 @@ src/
 │   └── HealthSystem.ts      # Health, injury state, medkits, resupply
 ├── ai/
 │   ├── Perception.ts        # Nav grid + A*, cover search, sight cones and hearing
-│   ├── EnemyAI.ts           # Hostile state machine, cover, bursts, radio, soldier models
-│   └── SquadAI.ts           # Bravo behaviour for follow / hold / move / engage orders
+│   ├── EnemyAI.ts           # Hostile state machine, fireteam bounding overwatch, suppression, radio, soldier models
+│   └── SquadAI.ts           # Bravo behaviour for follow / hold / move / engage (base of fire + flanking bounds)
 ├── vehicles/
 │   └── Vehicles.ts          # LTV, truck, APC, tank, helicopter: models, driving/flight, seats, turrets, damage
 ├── support/

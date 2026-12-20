@@ -8,6 +8,7 @@ import {
   type PerceptionSystem,
   type SoundStimulus,
 } from './Perception';
+import { getGunAsset } from '../assets/AssetLibrary';
 
 /** Shared world services the AI managers need. */
 export interface AIWorld {
@@ -43,6 +44,9 @@ export interface ContactMarker {
   alerted: boolean;
 }
 
+export type FireteamId = 'assault' | 'overwatch';
+export type FireteamRole = 'overwatch' | 'maneuver';
+
 export interface EnemyUnitView {
   id: string;
   name: string;
@@ -50,6 +54,15 @@ export interface EnemyUnitView {
   alert: AlertLevel;
   hp: number;
   alive: boolean;
+  /** Fireteam the hostile fights with. */
+  element: FireteamId;
+  /** Current fireteam role: base of fire or bounding/flanking element. */
+  role: FireteamRole;
+  /** Short label of the current tactical action. */
+  tactic: string;
+  inCover: boolean;
+  /** Current bound / cover destination, or null. */
+  goal: { x: number; z: number } | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -131,6 +144,23 @@ function makeTexturedSprite(texture: THREE.Texture | null, y: number): { sprite:
   return { sprite, material };
 }
 
+let soldierRifleMat: THREE.MeshStandardMaterial | null = null;
+
+/** Shared material for the Quaternius carbine carried by every soldier. */
+function soldierRifleMaterial(): THREE.MeshStandardMaterial {
+  if (!soldierRifleMat) {
+    soldierRifleMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.62,
+      metalness: 0.18,
+      flatShading: true,
+      emissive: 0x14181a,
+      emissiveIntensity: 0.35,
+    });
+  }
+  return soldierRifleMat;
+}
+
 /**
  * Builds a simple boxy soldier facing local +Z. The origin sits at the feet.
  * Leg groups pivot at the hips so the manager can swing them while walking.
@@ -148,7 +178,6 @@ export function createSoldierModel(
   const helmet = std(palette.helmet, 0.8);
   const skin = std(palette.skin, 0.85);
   const accent = std(palette.accent, 0.5, palette.accent, 0.85);
-  const gun = std(0x1b1f20, 0.6, 0, 0);
 
   const legL = new THREE.Group();
   legL.position.set(-0.13, 0.9, 0);
@@ -183,10 +212,12 @@ export function createSoldierModel(
   part(group, helmet, 0.3, 0.05, 0.06, 0, 1.79, 0.14);
   part(group, accent, 0.2, 0.05, 0.03, 0, 1.72, 0.125);
 
-  // Rifle held across the chest, pointing +Z.
-  part(group, gun, 0.06, 0.1, 0.66, 0.22, 1.3, 0.36);
-  part(group, gun, 0.035, 0.16, 0.07, 0.22, 1.18, 0.22);
-  part(group, gun, 0.055, 0.12, 0.2, 0.2, 1.28, 0.08);
+  // CC0 Quaternius carbine held at the shoulder, pointing +Z.
+  const rifle = new THREE.Mesh(getGunAsset('mk18').geometry, soldierRifleMaterial());
+  rifle.rotation.y = Math.PI;
+  rifle.position.set(0.2, 1.31, 0.34);
+  rifle.castShadow = true;
+  group.add(rifle);
 
   const marker = makeTexturedSprite(markerTexture, 2.18);
   if (marker.sprite) {
@@ -208,19 +239,21 @@ interface EnemySpawn {
   z: number;
   yaw: number;
   patrol?: Array<[number, number]>;
+  element?: FireteamId;
 }
 
 const ENEMY_SPAWNS: EnemySpawn[] = [
-  { id: 'h-alpha', name: 'ALPHA', x: -7.9, z: -10.2, yaw: 0.1 },
-  { id: 'h-bravo', name: 'BRAVO', x: 6.8, z: -10.3, yaw: -0.15 },
-  { id: 'h-charlie', name: 'CHARLIE', x: 12.8, z: -23.0, yaw: 0.3 },
-  { id: 'h-delta', name: 'DELTA', x: -12.6, z: -19.3, yaw: 0.4 },
+  { id: 'h-alpha', name: 'ALPHA', x: -7.9, z: -10.2, yaw: 0.1, element: 'assault' },
+  { id: 'h-bravo', name: 'BRAVO', x: 6.8, z: -10.3, yaw: -0.15, element: 'assault' },
+  { id: 'h-charlie', name: 'CHARLIE', x: 12.8, z: -23.0, yaw: 0.3, element: 'overwatch' },
+  { id: 'h-delta', name: 'DELTA', x: -12.6, z: -19.3, yaw: 0.4, element: 'assault' },
   {
     id: 'h-echo',
     name: 'ECHO',
     x: 13.2,
     z: 2.6,
     yaw: 0.5,
+    element: 'overwatch',
     patrol: [
       [13.2, 2.6],
       [6.2, 6.2],
@@ -232,16 +265,17 @@ const ENEMY_SPAWNS: EnemySpawn[] = [
     x: -13.8,
     z: 6.6,
     yaw: -0.4,
+    element: 'assault',
     patrol: [
       [-13.8, 6.6],
       [-6.4, 11.6],
     ],
   },
   // Flank guards widen the garrison to a full-platoon target for combined arms.
-  { id: 'h-golf', name: 'GOLF', x: 18.4, z: 4.6, yaw: -0.55 },
-  { id: 'h-hotel', name: 'HOTEL', x: -18.6, z: -5.2, yaw: 0.5 },
-  { id: 'h-india', name: 'INDIA', x: 12.6, z: -24.5, yaw: -0.35 },
-  { id: 'h-juliet', name: 'JULIET', x: -12.4, z: -28.8, yaw: 0.25 },
+  { id: 'h-golf', name: 'GOLF', x: 18.4, z: 4.6, yaw: -0.55, element: 'overwatch' },
+  { id: 'h-hotel', name: 'HOTEL', x: -18.6, z: -5.2, yaw: 0.5, element: 'assault' },
+  { id: 'h-india', name: 'INDIA', x: 12.6, z: -24.5, yaw: -0.35, element: 'overwatch' },
+  { id: 'h-juliet', name: 'JULIET', x: -12.4, z: -28.8, yaw: 0.25, element: 'assault' },
 ];
 
 const ENEMY_PALETTE: SoldierPalette = {
@@ -298,6 +332,46 @@ interface EnemyUnit {
   fallSide: number;
   /** True for units deployed at runtime (vehicle dismounts); removed on reset. */
   dynamic: boolean;
+  // --- tactical fireteam state ---
+  element: FireteamId;
+  role: FireteamRole;
+  tactic: string;
+  /** Current bound goal inside the element's flank/advance objective. */
+  boundGoal: Vector3Like | null;
+  /** Bound counter this unit last planned for. */
+  boundRound: number;
+  /** True when this unit should relay a fresh contact to its own neighbours once. */
+  relayPending: boolean;
+}
+
+interface FireteamPlan {
+  id: FireteamId;
+  role: FireteamRole;
+  active: boolean;
+  phaseTimer: number;
+  bounds: number;
+  contact: Vector3Like | null;
+  contactAge: number;
+  baseSide: 1 | -1;
+  flankSide: 1 | -1;
+  goal: Vector3Like | null;
+}
+
+const FIRETEAMS: readonly FireteamId[] = ['assault', 'overwatch'];
+
+function makePlan(id: FireteamId, role: FireteamRole): FireteamPlan {
+  return {
+    id,
+    role,
+    active: false,
+    phaseTimer: 0,
+    bounds: 0,
+    contact: null,
+    contactAge: 999,
+    baseSide: 1,
+    flankSide: 1,
+    goal: null,
+  };
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -336,6 +410,16 @@ export class EnemyManager {
   private clock = 0;
   private dynamicCount = 0;
 
+  // --- fireteam tactics (bounding overwatch + flanking) ---------------------
+  private readonly plans: Record<FireteamId, FireteamPlan> = {
+    assault: makePlan('assault', 'maneuver'),
+    overwatch: makePlan('overwatch', 'overwatch'),
+  };
+  private plansActive = false;
+  private teamContact: Vector3Like | null = null;
+  private contactAge = 999;
+  private lastSpotterId: string | null = null;
+
   constructor(private readonly world: AIWorld) {
     this.hostileMarkerTexture = createMarkerTexture('#ff6a4d');
     for (const spawn of ENEMY_SPAWNS) this.units.push(this.createUnit(spawn));
@@ -349,6 +433,7 @@ export class EnemyManager {
       : [];
     const model = createSoldierModel(ENEMY_PALETTE, this.hostileMarkerTexture);
     this.world.scene.add(model.group);
+    const element: FireteamId = spawn.element ?? 'assault';
     return {
       id: spawn.id,
       name: spawn.name,
@@ -394,6 +479,12 @@ export class EnemyManager {
       deathT: 0,
       fallSide: Math.random() < 0.5 ? -1 : 1,
       dynamic: false,
+      element,
+      role: element === 'overwatch' ? 'overwatch' : 'maneuver',
+      tactic: '',
+      boundGoal: null,
+      boundRound: -1,
+      relayPending: false,
     };
   }
 
@@ -418,6 +509,7 @@ export class EnemyManager {
         x: spot.x,
         z: spot.z,
         yaw,
+        element: this.dynamicCount % 2 === 1 ? 'assault' : 'overwatch',
       });
       unit.dynamic = true;
       unit.feet = { x: spot.x, y: this.world.heightAt(spot.x, spot.z), z: spot.z };
@@ -468,7 +560,35 @@ export class EnemyManager {
       alert: u.state,
       hp: u.hp,
       alive: u.alive,
+      element: u.element,
+      role: this.plansActive ? this.plans[u.element].role : u.role,
+      tactic: u.alive ? u.state === 'alerted' ? u.tactic || (u.inCover ? 'IN COVER' : 'HOLDING') : u.state.toUpperCase() : 'DOWN',
+      inCover: u.inCover,
+      goal: u.coverPos ? { x: u.coverPos.x, z: u.coverPos.z } : null,
     }));
+  }
+
+  /** Fireteam roles, bound counters and goals for the debug overlay and tests. */
+  getTacticalState(): Record<string, unknown> {
+    return {
+      active: this.plansActive,
+      contactAge: this.contactAge,
+      teamContact: this.teamContact ? { ...this.teamContact } : null,
+      teams: FIRETEAMS.map((id) => {
+        const p = this.plans[id];
+        return {
+          id: p.id,
+          role: p.role,
+          active: p.active,
+          bounds: p.bounds,
+          phaseTimer: p.phaseTimer,
+          alive: this.units.filter((u) => u.alive && u.element === id).length,
+          alerted: this.units.filter((u) => u.alive && u.element === id && u.state === 'alerted').length,
+          contact: p.contact ? { x: p.contact.x, z: p.contact.z } : null,
+          goal: p.goal ? { x: p.goal.x, z: p.goal.z } : null,
+        };
+      }),
+    };
   }
 
   /** Last known hostile positions for the tactical map and HUD alerts. */
@@ -525,6 +645,20 @@ export class EnemyManager {
     this.clock = 0;
     this.pendingEvents.length = 0;
     this.dynamicCount = 0;
+    this.plansActive = false;
+    this.teamContact = null;
+    this.contactAge = 999;
+    this.lastSpotterId = null;
+    for (const id of FIRETEAMS) {
+      const p = this.plans[id];
+      p.role = id === 'overwatch' ? 'overwatch' : 'maneuver';
+      p.active = false;
+      p.phaseTimer = 0;
+      p.bounds = 0;
+      p.contact = null;
+      p.contactAge = 999;
+      p.goal = null;
+    }
     for (let i = this.units.length - 1; i >= 0; i--) {
       const u = this.units[i];
       if (u.dynamic) {
@@ -565,6 +699,11 @@ export class EnemyManager {
       u.patrolWait = 0;
       u.deathT = 0;
       u.fallSide = Math.random() < 0.5 ? -1 : 1;
+      u.role = u.element === 'overwatch' ? 'overwatch' : 'maneuver';
+      u.tactic = '';
+      u.boundGoal = null;
+      u.boundRound = -1;
+      u.relayPending = false;
       this.applyModelPose(u);
       u.model.group.visible = true;
       u.model.group.rotation.z = 0;
@@ -644,7 +783,7 @@ export class EnemyManager {
       if (e.model.marker) e.model.marker.visible = false;
       this.pendingEvents.push({ type: 'killed', enemyId: e.id, byPlayer });
       // Allies near a falling soldier hear the shout and go looking.
-      this.shareContact(e.id, fromPos ?? e.feet, 26);
+      this.shareContact(e.id, fromPos ?? e.feet, 18);
       return 'killed';
     }
 
@@ -654,10 +793,22 @@ export class EnemyManager {
       e.targetId = null;
     }
     e.burstLeft = 0;
-    e.inCover = false;
-    e.coverPos = null;
-    e.coverTimer = 0.3;
-    if (e.state !== 'alerted') this.becomeAlerted(e, fromPos ?? e.lastKnown ?? null, true);
+    if (!this.plansActive) {
+      e.inCover = false;
+      e.coverPos = null;
+      e.coverTimer = 0.3;
+    } else if (this.plans[e.element].role === 'overwatch') {
+      // Base-of-fire troops dive to the next piece of cover; bounding troops keep moving.
+      e.inCover = false;
+      e.coverPos = null;
+      e.coverTimer = 0.3;
+    } else {
+      e.coverTimer = 0.2;
+    }
+    if (e.state !== 'alerted') {
+      this.lastSpotterId = e.id;
+      this.becomeAlerted(e, fromPos ?? e.lastKnown ?? null, true);
+    }
     return 'hit';
   }
 
@@ -674,11 +825,18 @@ export class EnemyManager {
     }
   }
 
-  /** Radio: allies near the caller learn about the contact. */
-  shareContact(originId: string, position: Vector3Like, radius = 30): void {
+  /**
+   * Radio: allies near the caller learn about the contact. Freshly alerted troops
+   * relay the contact once to their own neighbours (relayDepth 0 -> 1), so a
+   * firefight rolls down the whole position without endless chatter.
+   */
+  shareContact(originId: string, position: Vector3Like, radius = 22, relayDepth = 0): void {
+    const origin = this.units.find((u) => u.id === originId);
+    const ox = origin ? origin.feet.x : position.x;
+    const oz = origin ? origin.feet.z : position.z;
     for (const e of this.units) {
       if (e.id === originId || !e.alive) continue;
-      const dist = Math.hypot(e.feet.x - position.x, e.feet.z - position.z);
+      const dist = Math.hypot(e.feet.x - ox, e.feet.z - oz);
       if (dist > radius) continue;
 
       if (e.state !== 'alerted') {
@@ -697,6 +855,7 @@ export class EnemyManager {
         e.path = [];
         e.pathIndex = 0;
         e.repathTimer = 0;
+        e.relayPending = relayDepth < 1;
       } else if (e.lastSeen > 1.5) {
         e.lastKnown = { ...position };
         e.lastSeen = 0.6;
@@ -718,6 +877,13 @@ export class EnemyManager {
 
       e.speedNow = 0;
       this.updatePerception(e, dt, targets);
+    }
+    this.updateFireteams(dt);
+    for (const e of this.units) {
+      if (!e.alive) {
+        this.updateDeath(e, dt);
+        continue;
+      }
       if (e.alive) this.updateBehavior(e, dt, time, targets);
       if (e.alive) this.updateAnimation(e, dt);
     }
@@ -770,6 +936,7 @@ export class EnemyManager {
       e.lastSeen = 0;
 
       if (e.state !== 'alerted' && e.awareness >= 1) {
+        this.lastSpotterId = e.id;
         this.becomeAlerted(e, e.lastKnown, true);
       } else if (e.state === 'idle' && e.awareness > 0.3) {
         e.state = 'suspicious';
@@ -812,7 +979,7 @@ export class EnemyManager {
 
     if (emitRadio && position) {
       this.pendingEvents.push({ type: 'radio', enemyId: e.id, position: { ...position } });
-      this.shareContact(e.id, position, 30);
+      this.shareContact(e.id, position, 22);
     }
   }
 
@@ -901,6 +1068,17 @@ export class EnemyManager {
     const target = visible ? (targets.find((t) => t.id === e.targetId) ?? null) : null;
     e.coverTimer -= dt;
 
+    // Fireteam tactics take over while the team has a live or recent contact.
+    if (this.plansActive) {
+      const plan = this.plans[e.element];
+      if (plan.active) {
+        const other = this.plans[e.element === 'assault' ? 'overwatch' : 'assault'];
+        this.fireteamBehavior(e, plan, other, dt, target, target ? { x: target.feet.x, y: target.feet.y + 1.16, z: target.feet.z } : null);
+        if (visible) e.wasVisible = true;
+        return;
+      }
+    }
+
     if (target && visible) {
       const targetChest = { x: target.feet.x, y: target.feet.y + 1.16, z: target.feet.z };
 
@@ -924,6 +1102,7 @@ export class EnemyManager {
 
       if (e.coverPos && !e.inCover) {
         e.burstLeft = 0;
+        e.tactic = 'TAKING COVER';
         const arrived = this.moveToward(e, e.coverPos, 4.6, dt);
         if (arrived || Math.hypot(e.coverPos.x - e.feet.x, e.coverPos.z - e.feet.z) < 1.1) {
           e.feet.x = e.coverPos.x;
@@ -939,6 +1118,8 @@ export class EnemyManager {
 
       if (!e.coverPos || e.inCover) {
         // Hold cover, face the target and keep firing bursts.
+        e.inCover = Boolean(e.coverPos);
+        e.tactic = e.inCover ? 'IN COVER' : 'FIRING';
         e.yaw = turnYaw(e.yaw, Math.atan2(target.feet.x - e.feet.x, target.feet.z - e.feet.z), dt, 8);
         this.tryShoot(e, dt, target, targetChest);
 
@@ -979,9 +1160,11 @@ export class EnemyManager {
       const dist = Math.hypot(e.lastKnown.x - e.feet.x, e.lastKnown.z - e.feet.z);
       if (dist > 3.2) {
         this.moveToward(e, e.lastKnown, 3.6, dt);
+        e.tactic = 'ADVANCING';
         e.scanTimer = 0;
         return;
       }
+      e.tactic = 'SEARCHING';
       // Reached the last known spot: scan, then widen the search as suspicious.
       e.scanTimer += dt;
       const sweep = e.scanYaw + Math.sin(time * 1.6 + e.scanPhase) * 0.85;
@@ -1021,7 +1204,430 @@ export class EnemyManager {
     }
   }
 
-  private tryShoot(e: EnemyUnit, dt: number, target: CombatTarget, targetChest: Vector3Like): void {
+
+  // -------------------------------------------------------------------------
+  // Fireteam tactics: bounding overwatch with flanking bounds
+  // -------------------------------------------------------------------------
+
+  /** Tracks the freshest team-level contact and drives both fireteam plans. */
+  private updateFireteams(dt: number): void {
+    // One-hop relay: freshly alerted troops pass the contact to their neighbours.
+    for (const u of this.units) {
+      if (!u.alive || !u.relayPending) continue;
+      u.relayPending = false;
+      const spot = this.teamContact ?? u.lastKnown;
+      if (spot && u.state === 'alerted') this.shareContact(u.id, spot, 15, 1);
+    }
+
+    let anyAlerted = false;
+    let best: EnemyUnit | null = null;
+    let freshAge = Infinity;
+    for (const u of this.units) {
+      if (!u.alive || u.state !== 'alerted') continue;
+      anyAlerted = true;
+      if (!u.lastKnown) continue;
+      if (u.lastSeen < freshAge) {
+        freshAge = u.lastSeen;
+        best = u;
+      }
+    }
+
+    if (best && best.lastKnown && best.lastSeen < 0.5) {
+      this.teamContact = { ...best.lastKnown };
+      this.contactAge = best.lastSeen;
+    } else if (anyAlerted && this.teamContact) {
+      this.contactAge = Math.min(this.contactAge + dt, 99);
+    } else {
+      this.contactAge = 999;
+    }
+
+    if (!anyAlerted || this.contactAge > 12 || !this.teamContact) {
+      if (this.plansActive) {
+        for (const id of FIRETEAMS) {
+          const p = this.plans[id];
+          p.active = false;
+          p.goal = null;
+          p.phaseTimer = 0;
+        }
+        for (const u of this.units) {
+          if (u.boundGoal) u.boundRound = -1;
+          u.relayPending = false;
+        }
+      }
+      this.plansActive = false;
+      if (!anyAlerted) {
+        this.teamContact = null;
+        this.lastSpotterId = null;
+        this.contactAge = 999;
+      }
+      return;
+    }
+
+    if (!this.plansActive) this.activatePlans(best);
+
+    for (const id of FIRETEAMS) {
+      const plan = this.plans[id];
+      const other = this.plans[id === 'assault' ? 'overwatch' : 'assault'];
+      plan.contact = { ...this.teamContact };
+      plan.contactAge = this.contactAge;
+      this.updatePlan(plan, other, dt);
+      for (const u of this.units) {
+        if (u.alive && u.element === id) u.role = plan.role;
+      }
+    }
+  }
+
+  /** Assigns roles on first contact: the spotting element suppresses, the other flanks. */
+  private activatePlans(spotter: EnemyUnit | null): void {
+    if (!this.teamContact) return;
+    this.plansActive = true;
+    const spot = (this.lastSpotterId ? this.units.find((u) => u.id === this.lastSpotterId && u.alive) : null) ?? spotter;
+    const base: FireteamId = spot?.element ?? 'overwatch';
+    const man: FireteamId = base === 'assault' ? 'overwatch' : 'assault';
+    const side: 1 | -1 = Math.random() < 0.5 ? -1 : 1;
+    for (const id of FIRETEAMS) {
+      const p = this.plans[id];
+      p.active = true;
+      p.contact = { ...this.teamContact };
+      p.contactAge = this.contactAge;
+      p.bounds = 0;
+      p.baseSide = side;
+      p.flankSide = side;
+      p.goal = null;
+      p.phaseTimer = 0;
+      p.role = id === base ? 'overwatch' : 'maneuver';
+    }
+    this.plans[man].phaseTimer = 9.5 + Math.random() * 2.5;
+
+    // Both fireteams must be in the fight: if one element has nobody alerted yet,
+    // its nearest soldier to the contact hears the radio call.
+    for (const id of FIRETEAMS) {
+      if (this.units.some((u) => u.alive && u.element === id && u.state === 'alerted')) continue;
+      let nearest: EnemyUnit | null = null;
+      let nearestDist = Infinity;
+      for (const u of this.units) {
+        if (!u.alive || u.element !== id || u.state === 'alerted') continue;
+        const d = Math.hypot(u.feet.x - this.teamContact.x, u.feet.z - this.teamContact.z);
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearest = u;
+        }
+      }
+      if (nearest) {
+        nearest.state = 'alerted';
+        nearest.awareness = 1;
+        nearest.lastKnown = { ...this.teamContact };
+        nearest.lastSeen = 0.7;
+        nearest.targetId = null;
+        nearest.investigate = null;
+        nearest.relayPending = false;
+      }
+    }
+
+    for (const u of this.units) {
+      if (!u.alive) continue;
+      u.role = this.plans[u.element].role;
+      u.boundGoal = null;
+      u.boundRound = -1;
+      u.tactic = '';
+      u.relayPending = false;
+      u.coverPos = null;
+      u.inCover = false;
+      u.coverTimer = 0;
+      u.path = [];
+      u.repathTimer = 0;
+      u.burstLeft = 0;
+    }
+    this.lastSpotterId = null;
+  }
+
+  /** Flank/advance objective for the maneuvering element: a cover point off the contact's shoulder. */
+  private computeFlankGoal(plan: FireteamPlan, contact: Vector3Like): Vector3Like {
+    const members = this.units.filter((u) => u.alive && u.element === plan.id && u.state === 'alerted');
+    let cx = 0;
+    let cz = 0;
+    for (const m of members) {
+      cx += m.feet.x;
+      cz += m.feet.z;
+    }
+    if (members.length > 0) {
+      cx /= members.length;
+      cz /= members.length;
+    } else {
+      cx = contact.x;
+      cz = contact.z + 14;
+    }
+    const dx = contact.x - cx;
+    const dz = contact.z - cz;
+    const dist = Math.hypot(dx, dz);
+    let ux = 0;
+    let uz = 1;
+    if (dist > 0.1) {
+      ux = dx / dist;
+      uz = dz / dist;
+    }
+    // Zig-zag flank: bounds alternate sides while the stand-off distance closes.
+    const side = plan.bounds % 2 === 0 ? plan.flankSide : -plan.flankSide;
+    const baseAngle = Math.atan2(uz, ux);
+    const theta = baseAngle + side * (0.72 + Math.min(plan.bounds, 3) * 0.14);
+    const reach = plan.bounds === 0 ? clamp(dist * 0.95, 11, 21) : clamp(dist * 0.5, 5.5, 13);
+    let gx = contact.x + Math.cos(theta) * reach;
+    let gz = contact.z + Math.sin(theta) * reach;
+    gx = clamp(gx, -46, 46);
+    gz = clamp(gz, -38, 62);
+    const raw = { x: gx, y: this.world.heightAt(gx, gz), z: gz };
+    const snapped = this.world.nav.nearestWalkable(raw, 10) ?? raw;
+    const cover = this.world.nav.findCover(snapped, contact, 9);
+    return cover ?? snapped;
+  }
+
+  /** Swaps roles when the bounding element is set or its timer runs out. */
+  private updatePlan(plan: FireteamPlan, other: FireteamPlan, dt: number): void {
+    if (plan.role !== 'maneuver') return;
+    plan.phaseTimer -= dt;
+    const members = this.units.filter((u) => u.alive && u.element === plan.id && u.state === 'alerted');
+    if (members.length === 0) {
+      plan.phaseTimer = 0;
+      return;
+    }
+    const contact = plan.contact ?? this.teamContact;
+    if (!plan.goal && contact) {
+      plan.goal = this.computeFlankGoal(plan, contact);
+      for (const m of members) {
+        if (m.boundGoal) m.boundRound = -1;
+      }
+    }
+
+    let arrived = 0;
+    for (const m of members) {
+      if (m.inCover && m.boundRound === plan.bounds && m.boundGoal && Math.hypot(m.feet.x - m.boundGoal.x, m.feet.z - m.boundGoal.z) < 1.6) {
+        arrived++;
+      }
+    }
+    const allArrived = arrived >= members.length;
+    const timedOut = plan.phaseTimer <= 0;
+    if (!allArrived && !timedOut) return;
+
+    const otherAlive = this.units.filter((u) => u.alive && u.element === other.id && u.state === 'alerted').length;
+    if (otherAlive === 0) {
+      // No partner element left to bound: keep flanking with a fresh objective.
+      plan.phaseTimer = 6;
+      plan.bounds += 1;
+      plan.goal = null;
+      for (const m of members) m.boundRound = -1;
+      return;
+    }
+
+    const oldBounds = plan.bounds;
+    plan.role = 'overwatch';
+    plan.phaseTimer = 0;
+    plan.goal = null;
+
+    other.role = 'maneuver';
+    other.baseSide = plan.baseSide;
+    other.flankSide = timedOut && !allArrived ? ((plan.flankSide * -1) as 1 | -1) : plan.flankSide;
+    other.bounds = allArrived ? oldBounds + 1 : oldBounds;
+    other.goal = null;
+    other.phaseTimer = 9 + Math.random() * 2.5;
+
+    for (const u of this.units) {
+      if (!u.alive || u.element !== other.id) continue;
+      u.boundGoal = null;
+      u.boundRound = -1;
+      u.coverPos = null;
+      u.inCover = false;
+      u.coverTimer = 0;
+      u.path = [];
+      u.pathIndex = 0;
+      u.repathTimer = 0;
+      u.burstLeft = 0;
+    }
+  }
+
+  /** Personal bound goal: cover near the element objective, spread around it. */
+  private memberBoundGoal(e: EnemyUnit, plan: FireteamPlan, contact: Vector3Like | null): Vector3Like {
+    const contactPos = contact ?? e.lastKnown ?? e.post;
+    const center = plan.goal ?? { x: contactPos.x, y: contactPos.y, z: contactPos.z + 10 };
+    const peers = this.units.filter((u) => u.alive && u.element === plan.id && u.state === 'alerted');
+    const idx = Math.max(0, peers.indexOf(e));
+    const ang = (idx / Math.max(1, peers.length)) * Math.PI * 2 + 0.6 + plan.bounds * 1.1;
+    const rawX = center.x + Math.cos(ang) * 3.0;
+    const rawZ = center.z + Math.sin(ang) * 3.0;
+    const raw = { x: rawX, y: this.world.heightAt(rawX, rawZ), z: rawZ };
+    const cover = this.world.nav.findCover(raw, contactPos, 7.5);
+    if (cover) return cover;
+    return this.world.nav.nearestWalkable(raw, 6) ?? this.world.nav.nearestWalkable(center, 6) ?? { ...center };
+  }
+
+  /** Per-unit tactical behavior while the fireteam plan is active. */
+  private fireteamBehavior(
+    e: EnemyUnit,
+    plan: FireteamPlan,
+    _other: FireteamPlan,
+    dt: number,
+    target: CombatTarget | null,
+    targetChest: Vector3Like | null,
+  ): void {
+    const contact = plan.contact ?? this.teamContact;
+    if (e.reloadTimer > 0) e.reloadTimer -= dt;
+    e.coverTimer -= dt;
+
+    if (plan.role === 'maneuver') {
+      // New bound round (or cover lost): plan a fresh bound inside the element objective.
+      if (!e.coverPos || !e.boundGoal || e.boundRound !== plan.bounds) {
+        const goal = this.memberBoundGoal(e, plan, contact);
+        e.boundGoal = goal;
+        e.coverPos = goal;
+        e.boundRound = plan.bounds;
+        e.inCover = Math.hypot(goal.x - e.feet.x, goal.z - e.feet.z) < 1.2;
+        e.path = [];
+        e.pathIndex = 0;
+        e.repathTimer = 0;
+        e.burstLeft = 0;
+        if (e.inCover) {
+          e.feet.x = goal.x;
+          e.feet.z = goal.z;
+          e.feet.y = this.world.heightAt(goal.x, goal.z);
+        }
+      }
+
+      if (!e.inCover && e.coverPos) {
+        const goal = e.coverPos;
+        const arrived = this.moveToward(e, goal, 5.0, dt);
+        if (arrived || Math.hypot(goal.x - e.feet.x, goal.z - e.feet.z) < 1.15) {
+          e.feet.x = goal.x;
+          e.feet.z = goal.z;
+          e.feet.y = this.world.heightAt(goal.x, goal.z);
+          e.inCover = true;
+          e.path = [];
+          e.pathIndex = 0;
+          e.repathTimer = 0.35;
+          e.speedNow = 0;
+          if (contact) e.yaw = turnYaw(e.yaw, Math.atan2(contact.x - e.feet.x, contact.z - e.feet.z), dt, 8);
+        }
+        e.burstLeft = 0;
+        e.tactic = 'BOUNDING';
+        if (!e.inCover) return;
+      }
+
+      // On the flank: fire from cover while the overwatch element prepares to move.
+      if (contact) e.yaw = turnYaw(e.yaw, Math.atan2(contact.x - e.feet.x, contact.z - e.feet.z), dt, 8);
+      e.speedNow = 0;
+      if (target && targetChest) {
+        this.tryShoot(e, dt, target, targetChest, 'flank');
+        e.tactic = 'FLANK FIRE';
+      } else if (contact && this.contactAge < 6) {
+        this.trySuppress(e, dt, contact, 0.4);
+        e.tactic = 'FLANK COVER';
+      } else {
+        e.tactic = 'FLANK HOLD';
+      }
+      return;
+    }
+
+    // --- Overwatch element: base of fire --------------------------------------
+    const threatPoint = contact ?? target?.feet ?? e.lastKnown;
+    if (!e.coverPos && e.coverTimer <= 0) {
+      const threat = target?.feet ?? threatPoint;
+      if (threat) {
+        const cover = this.world.nav.findCover(e.feet, threat, 12);
+        if (cover) {
+          e.coverPos = cover;
+          e.inCover = Math.hypot(cover.x - e.feet.x, cover.z - e.feet.z) < 1.2;
+          e.path = [];
+          e.pathIndex = 0;
+          e.repathTimer = 0;
+        } else {
+          e.coverTimer = 1.2;
+        }
+      }
+    }
+
+    if (e.coverPos && !e.inCover) {
+      const arrived = this.moveToward(e, e.coverPos, 4.4, dt);
+      if (arrived || Math.hypot(e.coverPos.x - e.feet.x, e.coverPos.z - e.feet.z) < 1.15) {
+        e.feet.x = e.coverPos.x;
+        e.feet.z = e.coverPos.z;
+        e.feet.y = this.world.heightAt(e.feet.x, e.feet.z);
+        e.inCover = true;
+        e.path = [];
+        e.pathIndex = 0;
+        e.repathTimer = 0.35;
+        e.speedNow = 0;
+        e.coverTimer = 3 + Math.random() * 2;
+      }
+      e.burstLeft = 0;
+      e.tactic = 'TAKING COVER';
+      return;
+    }
+
+    e.speedNow = 0;
+    e.inCover = Boolean(e.coverPos);
+    const holdPoint = target?.feet ?? threatPoint;
+    if (holdPoint) e.yaw = turnYaw(e.yaw, Math.atan2(holdPoint.x - e.feet.x, holdPoint.z - e.feet.z), dt, 9);
+    if (target && targetChest) {
+      this.tryShoot(e, dt, target, targetChest, 'overwatch');
+      e.tactic = 'SUPPRESSING';
+    } else if (contact && this.contactAge < 6) {
+      this.trySuppress(e, dt, contact, 1.0);
+      e.tactic = 'BASE OF FIRE';
+    } else {
+      e.tactic = 'COVERING';
+    }
+
+    // Reposition when the contact moves out of sight.
+    if (e.coverTimer <= 0 && contact) {
+      e.coverTimer = 4 + Math.random() * 2.5;
+      const eye = this.eyeOf(e);
+      const chest = { x: contact.x, y: contact.y + 1.1, z: contact.z };
+      if (!this.world.perception.hasLineOfSight(eye, chest)) {
+        const alt = this.world.nav.findCover(e.feet, contact, 10);
+        if (alt && Math.hypot(alt.x - e.feet.x, alt.z - e.feet.z) > 1.2) {
+          e.coverPos = alt;
+          e.inCover = false;
+          e.path = [];
+          e.repathTimer = 0;
+        }
+      }
+    }
+  }
+
+  /** Area-suppression bursts aimed at the last known contact; no damage is applied. */
+  private trySuppress(e: EnemyUnit, dt: number, point: Vector3Like, spreadMul: number): void {
+    if (e.reloadTimer > 0) return;
+    e.fireTimer -= dt;
+    const aimPoint = { x: point.x, y: point.y + 1.05, z: point.z };
+    const eye = this.eyeOf(e);
+    if (e.burstLeft <= 0) {
+      if (e.fireTimer > 0) return;
+      if (!this.world.perception.hasLineOfSight(eye, aimPoint)) return;
+      e.burstLeft = 3 + Math.floor(Math.random() * 3);
+      e.fireTimer = 0.05;
+      return;
+    }
+    if (e.fireTimer > 0) return;
+    const muzzle = this.muzzleOf(e);
+    if (!this.world.perception.hasLineOfSight(muzzle, aimPoint)) {
+      e.burstLeft = 0;
+      return;
+    }
+    e.burstLeft--;
+    e.fireTimer = e.burstLeft > 0 ? 0.1 + Math.random() * 0.035 : 0.7 + Math.random() * 0.7;
+    e.roundsLeft--;
+    if (e.roundsLeft <= 0) {
+      e.roundsLeft = 30;
+      e.reloadTimer = 2.3;
+      e.burstLeft = 0;
+    }
+    const aim: Vector3Like = {
+      x: aimPoint.x + (Math.random() - 0.5) * 3.2 * spreadMul,
+      y: aimPoint.y + (Math.random() * 1.2 - 0.3) * spreadMul,
+      z: aimPoint.z + (Math.random() - 0.5) * 3.2 * spreadMul,
+    };
+    this.pendingEvents.push({ type: 'shot', enemyId: e.id, from: muzzle, to: aim, hit: false, targetId: '' });
+  }
+
+  private tryShoot(e: EnemyUnit, dt: number, target: CombatTarget, targetChest: Vector3Like, mode: 'standard' | 'overwatch' | 'flank' = 'standard'): void {
     if (e.reloadTimer > 0) {
       e.reloadTimer -= dt;
       return;
@@ -1033,7 +1639,8 @@ export class EnemyManager {
       if (e.fireTimer > 0) return;
       // Only start a burst with a clear line of fire to the target.
       if (!this.world.perception.hasLineOfSight(eye, targetChest)) return;
-      e.burstLeft = 2 + Math.floor(Math.random() * 3);
+      const burst = mode === 'overwatch' ? 4 + Math.floor(Math.random() * 3) : mode === 'flank' ? 3 + Math.floor(Math.random() * 2) : 2 + Math.floor(Math.random() * 3);
+      e.burstLeft = burst;
       e.fireTimer = 0.05;
       return;
     }
@@ -1048,7 +1655,7 @@ export class EnemyManager {
 
     e.burstLeft--;
     // Pause between bursts so a whole alerted garrison cannot chain-fire nonstop.
-    e.fireTimer = e.burstLeft > 0 ? 0.11 + Math.random() * 0.035 : 0.65 + Math.random() * 0.75;
+    e.fireTimer = e.burstLeft > 0 ? 0.1 + Math.random() * 0.035 : mode === 'overwatch' ? 0.42 + Math.random() * 0.38 : 0.6 + Math.random() * 0.65;
     e.roundsLeft--;
     if (e.roundsLeft <= 0) {
       e.roundsLeft = 30;
@@ -1066,6 +1673,9 @@ export class EnemyManager {
     }
     if (e.speedNow > 0.5) hitChance *= 0.5;
     if (e.inCover) hitChance *= 0.85;
+    // Overwatch lays down volume; flankers get a small angle advantage.
+    if (mode === 'overwatch') hitChance *= 0.52;
+    else if (mode === 'flank') hitChance *= 0.8;
     hitChance = clamp(hitChance, 0, 0.5);
 
     const hit = Math.random() < hitChance;

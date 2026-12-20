@@ -61,29 +61,29 @@ const LIGHT_NIGHT: LightingKey = {
 };
 
 const LIGHT_DUSK: LightingKey = {
-  top: 0x263c60,
-  horizon: 0xf09d5e,
-  bottom: 0x4a4038,
-  fog: 0xcc9d78,
-  sun: 0xff9d55,
-  sunI: 1.65,
-  hemiI: 0.64,
+  top: 0x24355a,
+  horizon: 0xef9460,
+  bottom: 0x423a35,
+  fog: 0xc0916f,
+  sun: 0xff9450,
+  sunI: 1.75,
+  hemiI: 0.62,
   exposure: 1.02,
-  hemiSky: 0xaaa9c6,
-  hemiGround: 0x544a3f,
+  hemiSky: 0xa3a5c4,
+  hemiGround: 0x50463c,
 };
 
 const LIGHT_DAY: LightingKey = {
-  top: 0x2c6088,
-  horizon: 0xdec7a6,
-  bottom: 0x5e6758,
-  fog: 0xc9b99e,
-  sun: 0xffdeb3,
-  sunI: 2.7,
-  hemiI: 1.0,
-  exposure: 1.05,
-  hemiSky: 0xbcd6e6,
-  hemiGround: 0x5f5a47,
+  top: 0x2f587a,
+  horizon: 0xd8bf9c,
+  bottom: 0x59604f,
+  fog: 0xb9ac94,
+  sun: 0xffd09a,
+  sunI: 2.6,
+  hemiI: 0.92,
+  exposure: 1.03,
+  hemiSky: 0xb4ccd9,
+  hemiGround: 0x5a5646,
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -151,8 +151,8 @@ export class Renderer {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xc9b99e);
-    this.fog = new THREE.Fog(0xc9b99e, 70, 300);
+    this.scene.background = new THREE.Color(0xb9ac94);
+    this.fog = new THREE.Fog(0xb9ac94, 58, 270);
     this.scene.fog = this.fog;
 
     this.camera = new THREE.PerspectiveCamera(
@@ -411,8 +411,8 @@ export class Renderer {
     (uniforms.uSunColor.value as THREE.Color).copy(this.cSun);
 
     this.fog.color.copy(this.cFog);
-    this.fog.near = 70 - cloud * 34;
-    this.fog.far = 300 - cloud * 120;
+    this.fog.near = 58 - cloud * 28;
+    this.fog.far = 270 - cloud * 110;
     (this.scene.background as THREE.Color).copy(this.cFog);
 
     this.sun.intensity = (from.sunI * (1 - t) + to.sunI * t) * (1 - 0.45 * cloud);

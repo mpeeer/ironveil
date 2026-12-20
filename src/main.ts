@@ -13,6 +13,7 @@ import { HUD, type BriefingInfo, type OperationCard } from './ui/HUD';
 import { CommandMenu } from './ui/CommandMenu';
 import { InventoryPanel, type InventoryState } from './ui/Inventory';
 import { TacticalMap, MAP_BOUNDS, MAP_CANVAS, type MapPlace, type MapState } from './ui/TacticalMap';
+import { loadAssetLibrary } from './assets/AssetLibrary';
 import { Environment } from './world/Environment';
 import { MissionManager } from './world/MissionManager';
 import { BallisticsSystem, type ImpactEvent, type HitTarget } from './combat/Ballistics';
@@ -78,8 +79,8 @@ const PLAYER = {
 const SETTINGS_KEY = 'ironveil-settings-v1';
 /** Real seconds for one full 24-hour day/night cycle. */
 const DAY_SECONDS = 2400;
-const START_HOUR = 15;
-const MENU_HOUR = 16.4;
+const START_HOUR = 16.9;
+const MENU_HOUR = 17.2;
 const MAX_GRENADES = 4;
 const GRENADE_COOLDOWN = 1.15;
 
@@ -856,6 +857,9 @@ class Game {
     const debug = new URLSearchParams(window.location.search).has('debug');
     const settings = loadSettings();
 
+    // CC0 gun, flora and squad-kit props must be ready before the world is built.
+    await loadAssetLibrary();
+
     const physics = new Physics();
     await physics.init();
 
@@ -1076,6 +1080,7 @@ class Game {
       settings: { ...this.settings },
       kills: this.kills,
       enemies: this.enemies.getEnemyView(),
+      enemyTactics: this.enemies.getTacticalState(),
       squad: this.squad.getStates(),
       contacts: this.enemies.getContacts(),
       projectiles: this.ballistics.activeProjectiles,
@@ -2085,6 +2090,7 @@ class Game {
       vehicle: this.vehicles.getActiveHud(),
       vehiclePrompt: nearVehicle ? nearVehicle.name : null,
       reticleVisible,
+      scoped: scopedSniper && weapon.adsT > 0.78,
     });
 
     const interactable = this.currentInteractable;

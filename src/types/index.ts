@@ -288,6 +288,8 @@ export interface HudSnapshot {
   vehiclePrompt: string | null;
   /** Show the aiming reticle (hidden while driving an unarmed seat or using the sniper scope). */
   reticleVisible: boolean;
+  /** True while the sniper scope fills the view (diegetic optic overlay, not a HUD panel). */
+  scoped: boolean;
 }
 
 export interface AfterActionStats {
