@@ -1,0 +1,1193 @@
+import * as THREE from 'three';
+import type { Physics } from '../core/Physics';
+import { Team, type AlertLevel, type Stance, type Vector3Like } from '../types';
+import type { HitTarget } from '../combat/Ballistics';
+import {
+  advanceAlongPath,
+  type NavMeshRuntime,
+  type PerceptionSystem,
+  type SoundStimulus,
+} from './Perception';
+
+/** Shared world services the AI managers need. */
+export interface AIWorld {
+  scene: THREE.Scene;
+  nav: NavMeshRuntime;
+  perception: PerceptionSystem;
+  physics: Physics;
+  heightAt: (x: number, z: number) => number;
+}
+
+/** A living character as AI perception sees it. */
+export interface CombatTarget {
+  id: string;
+  team: Team;
+  feet: Vector3Like;
+  eye: Vector3Like;
+  stance: Stance;
+  speed: number;
+  sprinting: boolean;
+}
+
+export type EnemyEvent =
+  | { type: 'shot'; enemyId: string; from: Vector3Like; to: Vector3Like; hit: boolean; targetId: string }
+  | { type: 'damage'; targetId: string; team: Team; amount: number; enemyId: string }
+  | { type: 'radio'; enemyId: string; position: Vector3Like }
+  | { type: 'killed'; enemyId: string; byPlayer: boolean };
+
+export interface ContactMarker {
+  enemyId: string;
+  position: Vector3Like;
+  /** Seconds since the hostile last saw a target. */
+  age: number;
+  alerted: boolean;
+}
+
+export interface EnemyUnitView {
+  id: string;
+  name: string;
+  feet: Vector3Like;
+  alert: AlertLevel;
+  hp: number;
+  alive: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Low-poly soldier model (shared by EnemyManager and SquadManager)
+// ---------------------------------------------------------------------------
+
+export interface SoldierPalette {
+  uniform: number;
+  vest: number;
+  helmet: number;
+  skin: number;
+  accent: number;
+}
+
+export interface SoldierModel {
+  group: THREE.Group;
+  legL: THREE.Group;
+  legR: THREE.Group;
+  marker: THREE.Sprite | null;
+  markerMaterial: THREE.SpriteMaterial | null;
+}
+
+const unitBox = new THREE.BoxGeometry(1, 1, 1);
+
+function part(parent: THREE.Object3D, material: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number): THREE.Mesh {
+  const mesh = new THREE.Mesh(unitBox, material);
+  mesh.scale.set(w, h, d);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = false;
+  parent.add(mesh);
+  return mesh;
+}
+
+/** Small stencil-dot texture for friendly and alerted markers. */
+export function createMarkerTexture(fill: string): THREE.Texture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.translate(size / 2, size / 2);
+    ctx.fillStyle = 'rgba(5, 9, 10, 0.55)';
+    ctx.beginPath();
+    ctx.moveTo(0, -24);
+    ctx.lineTo(20, 0);
+    ctx.lineTo(0, 24);
+    ctx.lineTo(-20, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = fill;
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.arc(0, 0, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function makeTexturedSprite(texture: THREE.Texture | null, y: number): { sprite: THREE.Sprite | null; material: THREE.SpriteMaterial | null } {
+  if (!texture) return { sprite: null, material: null };
+  const material = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    sizeAttenuation: true,
+    fog: false,
+  });
+  const sprite = new THREE.Sprite(material);
+  sprite.position.set(0, y, 0);
+  sprite.scale.set(0.32, 0.32, 0.32);
+  sprite.renderOrder = 8;
+  return { sprite, material };
+}
+
+/**
+ * Builds a simple boxy soldier facing local +Z. The origin sits at the feet.
+ * Leg groups pivot at the hips so the manager can swing them while walking.
+ */
+export function createSoldierModel(
+  palette: SoldierPalette,
+  markerTexture: THREE.Texture | null = null,
+): SoldierModel {
+  const group = new THREE.Group();
+  const std = (color: number, roughness = 0.9, emissive = 0, emissiveIntensity = 0): THREE.MeshStandardMaterial =>
+    new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.05, flatShading: true, emissive, emissiveIntensity });
+
+  const uniform = std(palette.uniform);
+  const vest = std(palette.vest, 0.95);
+  const helmet = std(palette.helmet, 0.8);
+  const skin = std(palette.skin, 0.85);
+  const accent = std(palette.accent, 0.5, palette.accent, 0.85);
+  const gun = std(0x1b1f20, 0.6, 0, 0);
+
+  const legL = new THREE.Group();
+  legL.position.set(-0.13, 0.9, 0);
+  part(legL, uniform, 0.17, 0.86, 0.19, 0, -0.43, 0);
+  part(legL, vest, 0.185, 0.14, 0.28, 0, -0.82, 0.045);
+  group.add(legL);
+
+  const legR = new THREE.Group();
+  legR.position.set(0.13, 0.9, 0);
+  part(legR, uniform, 0.17, 0.86, 0.19, 0, -0.43, 0);
+  part(legR, vest, 0.185, 0.14, 0.28, 0, -0.82, 0.045);
+  group.add(legR);
+
+  // Hips, torso and armour.
+  part(group, uniform, 0.42, 0.22, 0.26, 0, 1.0, 0);
+  part(group, uniform, 0.48, 0.56, 0.28, 0, 1.33, 0);
+  part(group, vest, 0.53, 0.4, 0.34, 0, 1.35, 0);
+  part(group, vest, 0.34, 0.36, 0.16, 0, 1.33, -0.24);
+  part(group, accent, 0.2, 0.09, 0.03, -0.19, 1.47, 0.17);
+
+  // Arms reach forward toward the rifle.
+  const armL = part(group, uniform, 0.13, 0.44, 0.14, -0.31, 1.35, 0.16);
+  armL.rotation.x = 1.05;
+  armL.position.z = 0.15;
+  const armR = part(group, uniform, 0.13, 0.44, 0.14, 0.31, 1.35, 0.14);
+  armR.rotation.x = 1.12;
+  armR.position.z = 0.13;
+
+  // Head, helmet and the coloured visor that marks the team at range.
+  part(group, skin, 0.22, 0.24, 0.22, 0, 1.71, 0.01);
+  part(group, helmet, 0.28, 0.15, 0.3, 0, 1.84, -0.005);
+  part(group, helmet, 0.3, 0.05, 0.06, 0, 1.79, 0.14);
+  part(group, accent, 0.2, 0.05, 0.03, 0, 1.72, 0.125);
+
+  // Rifle held across the chest, pointing +Z.
+  part(group, gun, 0.06, 0.1, 0.66, 0.22, 1.3, 0.36);
+  part(group, gun, 0.035, 0.16, 0.07, 0.22, 1.18, 0.22);
+  part(group, gun, 0.055, 0.12, 0.2, 0.2, 1.28, 0.08);
+
+  const marker = makeTexturedSprite(markerTexture, 2.18);
+  if (marker.sprite) {
+    marker.sprite.visible = false;
+    group.add(marker.sprite);
+  }
+
+  return { group, legL, legR, marker: marker.sprite, markerMaterial: marker.material };
+}
+
+// ---------------------------------------------------------------------------
+// Enemy AI
+// ---------------------------------------------------------------------------
+
+interface EnemySpawn {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  yaw: number;
+  patrol?: Array<[number, number]>;
+}
+
+const ENEMY_SPAWNS: EnemySpawn[] = [
+  { id: 'h-alpha', name: 'ALPHA', x: -7.9, z: -10.2, yaw: 0.1 },
+  { id: 'h-bravo', name: 'BRAVO', x: 6.8, z: -10.3, yaw: -0.15 },
+  { id: 'h-charlie', name: 'CHARLIE', x: 12.8, z: -23.0, yaw: 0.3 },
+  { id: 'h-delta', name: 'DELTA', x: -12.6, z: -19.3, yaw: 0.4 },
+  {
+    id: 'h-echo',
+    name: 'ECHO',
+    x: 13.2,
+    z: 2.6,
+    yaw: 0.5,
+    patrol: [
+      [13.2, 2.6],
+      [6.2, 6.2],
+    ],
+  },
+  {
+    id: 'h-foxtrot',
+    name: 'FOXTROT',
+    x: -13.8,
+    z: 6.6,
+    yaw: -0.4,
+    patrol: [
+      [-13.8, 6.6],
+      [-6.4, 11.6],
+    ],
+  },
+];
+
+const ENEMY_PALETTE: SoldierPalette = {
+  uniform: 0x4a3d35,
+  vest: 0x2c2825,
+  helmet: 0x3a3430,
+  skin: 0x8c725a,
+  accent: 0xe0523a,
+};
+
+interface EnemyUnit {
+  id: string;
+  name: string;
+  spawnX: number;
+  spawnZ: number;
+  spawnYaw: number;
+  post: Vector3Like;
+  patrol: Vector3Like[];
+  patrolIndex: number;
+  patrolWait: number;
+  model: SoldierModel;
+  feet: Vector3Like;
+  yaw: number;
+  forward: { x: number; z: number };
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  state: AlertLevel;
+  awareness: number;
+  targetId: string | null;
+  lastKnown: Vector3Like | null;
+  lastSeen: number;
+  investigate: Vector3Like | null;
+  scanTimer: number;
+  scanYaw: number;
+  scanPhase: number;
+  wasVisible: boolean;
+  path: Vector3Like[];
+  pathIndex: number;
+  pathGoalX: number;
+  pathGoalZ: number;
+  repathTimer: number;
+  coverPos: Vector3Like | null;
+  inCover: boolean;
+  coverTimer: number;
+  burstLeft: number;
+  fireTimer: number;
+  roundsLeft: number;
+  reloadTimer: number;
+  speedNow: number;
+  walkPhase: number;
+  animMove: number;
+  deathT: number;
+  fallSide: number;
+  /** True for units deployed at runtime (vehicle dismounts); removed on reset. */
+  dynamic: boolean;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function turnYaw(current: number, target: number, dt: number, rate: number): number {
+  let delta = target - current;
+  while (delta > Math.PI) delta -= Math.PI * 2;
+  while (delta < -Math.PI) delta += Math.PI * 2;
+  return current + delta * (1 - Math.exp(-rate * dt));
+}
+
+/** How easy a target is to see. Crouching and going prone break up the silhouette. */
+export function stanceVisibility(stance: Stance): number {
+  return stance === 'prone' ? 0.5 : stance === 'crouch' ? 0.72 : 1;
+}
+
+/**
+ * Hostile squad controller.
+ *
+ * Each hostile runs a small state machine:
+ *   idle      - guard a post or walk a short patrol route.
+ *   suspicious- move to the sound/sighting, scan the area, then return or keep searching.
+ *   alerted   - take cover that keeps a line of fire, fire bursts, push to the last
+ *               known position when sight is lost, and search before standing down.
+ *
+ * Alerted hostiles share the contact with nearby allies (radio), and being shot
+ * immediately alerts the target and its neighbours. Events are queued and drained
+ * by main.ts so this class never touches player health, audio or the UI.
+ */
+export class EnemyManager {
+  private readonly units: EnemyUnit[] = [];
+  private readonly pendingEvents: EnemyEvent[] = [];
+  private readonly hostileMarkerTexture: THREE.Texture;
+  private clock = 0;
+  private dynamicCount = 0;
+
+  constructor(private readonly world: AIWorld) {
+    this.hostileMarkerTexture = createMarkerTexture('#ff6a4d');
+    for (const spawn of ENEMY_SPAWNS) this.units.push(this.createUnit(spawn));
+    this.reset();
+  }
+
+  private createUnit(spawn: EnemySpawn): EnemyUnit {
+    const post = { x: spawn.x, y: this.world.heightAt(spawn.x, spawn.z), z: spawn.z };
+    const patrol: Vector3Like[] = spawn.patrol
+      ? spawn.patrol.map(([x, z]) => ({ x, y: this.world.heightAt(x, z), z }))
+      : [];
+    const model = createSoldierModel(ENEMY_PALETTE, this.hostileMarkerTexture);
+    this.world.scene.add(model.group);
+    return {
+      id: spawn.id,
+      name: spawn.name,
+      spawnX: spawn.x,
+      spawnZ: spawn.z,
+      spawnYaw: spawn.yaw,
+      post,
+      patrol,
+      patrolIndex: patrol.length > 1 ? 1 : 0,
+      patrolWait: 0,
+      model,
+      feet: { x: spawn.x, y: 0, z: spawn.z },
+      yaw: spawn.yaw,
+      forward: { x: Math.sin(spawn.yaw), z: Math.cos(spawn.yaw) },
+      hp: 100,
+      maxHp: 100,
+      alive: true,
+      state: 'idle',
+      awareness: 0,
+      targetId: null,
+      lastKnown: null,
+      lastSeen: 999,
+      investigate: null,
+      scanTimer: 0,
+      scanYaw: spawn.yaw,
+      scanPhase: Math.random() * 6,
+      wasVisible: false,
+      path: [],
+      pathIndex: 0,
+      pathGoalX: Number.NaN,
+      pathGoalZ: Number.NaN,
+      repathTimer: 0,
+      coverPos: null,
+      inCover: false,
+      coverTimer: 0,
+      burstLeft: 0,
+      fireTimer: 0,
+      roundsLeft: 30,
+      reloadTimer: 0,
+      speedNow: 0,
+      walkPhase: Math.random() * 6,
+      animMove: 0,
+      deathT: 0,
+      fallSide: Math.random() < 0.5 ? -1 : 1,
+      dynamic: false,
+    };
+  }
+
+  /**
+   * Spawns hostile infantry around a point (for example beside a halted QRF truck).
+   * The new soldiers start alerted and push toward the reported contact.
+   */
+  deployReinforcements(position: Vector3Like, count: number, contact: Vector3Like): number {
+    let deployed = 0;
+    for (let i = 0; i < count; i++) {
+      const angle = (i / Math.max(1, count)) * Math.PI * 2 + 0.6;
+      const spread = 2.1 + (i % 2) * 1.2;
+      const rawX = position.x + Math.cos(angle) * spread;
+      const rawZ = position.z + Math.sin(angle) * spread;
+      const raw = { x: rawX, y: this.world.heightAt(rawX, rawZ), z: rawZ };
+      const spot = this.world.nav.nearestWalkable(raw, 4.5) ?? raw;
+      const yaw = Math.atan2(contact.x - spot.x, contact.z - spot.z);
+      this.dynamicCount++;
+      const unit = this.createUnit({
+        id: `qrf-${this.dynamicCount}`,
+        name: `QRF-${this.dynamicCount}`,
+        x: spot.x,
+        z: spot.z,
+        yaw,
+      });
+      unit.dynamic = true;
+      unit.feet = { x: spot.x, y: this.world.heightAt(spot.x, spot.z), z: spot.z };
+      unit.state = 'alerted';
+      unit.awareness = 1;
+      unit.lastKnown = { ...contact };
+      unit.lastSeen = 999;
+      unit.scanYaw = yaw;
+      unit.coverTimer = 0.45;
+      this.applyModelPose(unit);
+      this.units.push(unit);
+      deployed++;
+    }
+    return deployed;
+  }
+
+  // -------------------------------------------------------------------------
+  // Read-only views for main, HUD and map
+  // -------------------------------------------------------------------------
+
+  get aliveCount(): number {
+    let n = 0;
+    for (const u of this.units) if (u.alive) n++;
+    return n;
+  }
+
+  get alertedCount(): number {
+    let n = 0;
+    for (const u of this.units) if (u.alive && u.state === 'alerted') n++;
+    return n;
+  }
+
+  get suspiciousCount(): number {
+    let n = 0;
+    for (const u of this.units) if (u.alive && u.state === 'suspicious') n++;
+    return n;
+  }
+
+  get totalCount(): number {
+    return this.units.length;
+  }
+
+  getEnemyView(): EnemyUnitView[] {
+    return this.units.map((u) => ({
+      id: u.id,
+      name: u.name,
+      feet: { ...u.feet },
+      alert: u.state,
+      hp: u.hp,
+      alive: u.alive,
+    }));
+  }
+
+  /** Last known hostile positions for the tactical map and HUD alerts. */
+  getContacts(): ContactMarker[] {
+    const list: ContactMarker[] = [];
+    for (const u of this.units) {
+      if (!u.alive || !u.lastKnown || u.state === 'idle') continue;
+      list.push({
+        enemyId: u.id,
+        position: { ...u.lastKnown },
+        age: Math.max(0, u.lastSeen),
+        alerted: u.state === 'alerted',
+      });
+    }
+    return list;
+  }
+
+  getHitTargets(): HitTarget[] {
+    const list: HitTarget[] = [];
+    for (const u of this.units) {
+      if (!u.alive) continue;
+      list.push({ id: u.id, team: Team.Hostile, feet: { ...u.feet }, radius: 0.44, height: 1.88 });
+    }
+    return list;
+  }
+
+  getCombatTargets(): CombatTarget[] {
+    const list: CombatTarget[] = [];
+    for (const u of this.units) {
+      if (!u.alive) continue;
+      list.push({
+        id: u.id,
+        team: Team.Hostile,
+        feet: { ...u.feet },
+        eye: { x: u.feet.x, y: u.feet.y + 1.55, z: u.feet.z },
+        stance: 'stand',
+        speed: 0,
+        sprinting: false,
+      });
+    }
+    return list;
+  }
+
+  drainEvents(): EnemyEvent[] {
+    if (this.pendingEvents.length === 0) return [];
+    return this.pendingEvents.splice(0, this.pendingEvents.length);
+  }
+
+  // -------------------------------------------------------------------------
+  // Reset
+  // -------------------------------------------------------------------------
+
+  reset(): void {
+    this.clock = 0;
+    this.pendingEvents.length = 0;
+    this.dynamicCount = 0;
+    for (let i = this.units.length - 1; i >= 0; i--) {
+      const u = this.units[i];
+      if (u.dynamic) {
+        this.world.scene.remove(u.model.group);
+        this.units.splice(i, 1);
+      }
+    }
+    for (const u of this.units) {
+      u.feet = { x: u.spawnX, y: this.world.heightAt(u.spawnX, u.spawnZ), z: u.spawnZ };
+      u.yaw = u.spawnYaw;
+      u.forward = { x: Math.sin(u.yaw), z: Math.cos(u.yaw) };
+      u.hp = u.maxHp;
+      u.alive = true;
+      u.state = 'idle';
+      u.awareness = 0;
+      u.targetId = null;
+      u.lastKnown = null;
+      u.lastSeen = 999;
+      u.investigate = null;
+      u.scanTimer = 0;
+      u.scanYaw = u.spawnYaw;
+      u.wasVisible = false;
+      u.path = [];
+      u.pathIndex = 0;
+      u.pathGoalX = Number.NaN;
+      u.pathGoalZ = Number.NaN;
+      u.repathTimer = 0;
+      u.coverPos = null;
+      u.inCover = false;
+      u.coverTimer = 0;
+      u.burstLeft = 0;
+      u.fireTimer = 0;
+      u.roundsLeft = 30;
+      u.reloadTimer = 0;
+      u.speedNow = 0;
+      u.animMove = 0;
+      u.patrolIndex = u.patrol.length > 1 ? 1 : 0;
+      u.patrolWait = 0;
+      u.deathT = 0;
+      u.fallSide = Math.random() < 0.5 ? -1 : 1;
+      this.applyModelPose(u);
+      u.model.group.visible = true;
+      u.model.group.rotation.z = 0;
+      if (u.model.marker) u.model.marker.visible = false;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Hearing and damage
+  // -------------------------------------------------------------------------
+
+  /** Called for player footsteps and gunfire. Nearby hostiles react by state. */
+  hearSound(stimulus: SoundStimulus): void {
+    const kind = stimulus.kind ?? 'footstep';
+    for (const e of this.units) {
+      if (!e.alive) continue;
+      if (!this.world.perception.hear(e.feet, stimulus)) continue;
+
+      const jitterX = stimulus.position.x + (Math.random() - 0.5) * 4;
+      const jitterZ = stimulus.position.z + (Math.random() - 0.5) * 4;
+      const jittered = { x: jitterX, y: this.world.heightAt(jitterX, jitterZ), z: jitterZ };
+
+      if (kind === 'gunfire' || kind === 'explosion') {
+        if (e.state === 'alerted') {
+          if (e.lastSeen > 1.4) {
+            e.lastKnown = jittered;
+            e.lastSeen = 0.8;
+          }
+        } else {
+          e.awareness = Math.max(e.awareness, kind === 'explosion' ? 0.72 : 0.58);
+          e.investigate = jittered;
+          e.scanTimer = 0;
+          if (e.state === 'idle') {
+            e.state = 'suspicious';
+            e.path = [];
+            e.repathTimer = 0;
+          }
+          if (e.awareness >= 1) this.becomeAlerted(e, jittered, true);
+        }
+      } else {
+        // Footsteps: a quieter stimulus that makes guards curious.
+        if (e.state === 'alerted') {
+          if (e.lastSeen > 3 && e.awareness < 0.95) {
+            e.lastKnown = jittered;
+            e.lastSeen = Math.min(e.lastSeen, 2.2);
+          }
+        } else {
+          e.awareness = Math.max(e.awareness, 0.34);
+          e.investigate = jittered;
+          e.scanTimer = 0;
+          if (e.state === 'idle') {
+            e.state = 'suspicious';
+            e.path = [];
+            e.repathTimer = 0;
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Applies damage to one hostile. Returns whether the hit landed, killed, or was ignored.
+   * A surviving target is alerted and calls nearby allies.
+   */
+  takeDamage(id: string, amount: number, fromPos?: Vector3Like, byPlayer = false): 'hit' | 'killed' | 'ignored' {
+    const e = this.units.find((u) => u.id === id);
+    if (!e || !e.alive || amount <= 0) return 'ignored';
+
+    e.hp -= amount;
+    if (e.hp <= 0) {
+      e.hp = 0;
+      e.alive = false;
+      e.deathT = 0;
+      e.state = 'idle';
+      e.burstLeft = 0;
+      e.speedNow = 0;
+      if (e.model.marker) e.model.marker.visible = false;
+      this.pendingEvents.push({ type: 'killed', enemyId: e.id, byPlayer });
+      // Allies near a falling soldier hear the shout and go looking.
+      this.shareContact(e.id, fromPos ?? e.feet, 26);
+      return 'killed';
+    }
+
+    if (fromPos) {
+      e.lastKnown = { ...fromPos };
+      e.lastSeen = 0.4;
+      e.targetId = null;
+    }
+    e.burstLeft = 0;
+    e.inCover = false;
+    e.coverPos = null;
+    e.coverTimer = 0.3;
+    if (e.state !== 'alerted') this.becomeAlerted(e, fromPos ?? e.lastKnown ?? null, true);
+    return 'hit';
+  }
+
+  /** Splash damage from barrel explosions. */
+  applyAreaDamage(position: Vector3Like, radius: number, damage: number, byPlayer = false): void {
+    const from = { x: position.x, y: position.y + 0.6, z: position.z };
+    for (const e of this.units) {
+      if (!e.alive) continue;
+      const dist = Math.hypot(e.feet.x - position.x, e.feet.y + 0.9 - from.y, e.feet.z - position.z);
+      if (dist > radius) continue;
+      if (!this.world.physics.hasLineOfSight(from, { x: e.feet.x, y: e.feet.y + 0.9, z: e.feet.z })) continue;
+      const falloff = 1 - dist / radius;
+      this.takeDamage(e.id, damage * (0.35 + 0.65 * falloff), byPlayer ? position : undefined, byPlayer);
+    }
+  }
+
+  /** Radio: allies near the caller learn about the contact. */
+  shareContact(originId: string, position: Vector3Like, radius = 30): void {
+    for (const e of this.units) {
+      if (e.id === originId || !e.alive) continue;
+      const dist = Math.hypot(e.feet.x - position.x, e.feet.z - position.z);
+      if (dist > radius) continue;
+
+      if (e.state !== 'alerted') {
+        const jitterX = position.x + (Math.random() - 0.5) * 5;
+        const jitterZ = position.z + (Math.random() - 0.5) * 5;
+        const target = { x: jitterX, y: this.world.heightAt(jitterX, jitterZ), z: jitterZ };
+        e.state = 'alerted';
+        e.awareness = 1;
+        e.lastKnown = target;
+        e.lastSeen = 0;
+        e.targetId = null;
+        e.investigate = null;
+        e.coverPos = null;
+        e.inCover = false;
+        e.coverTimer = 0.6;
+        e.path = [];
+        e.pathIndex = 0;
+        e.repathTimer = 0;
+      } else if (e.lastSeen > 1.5) {
+        e.lastKnown = { ...position };
+        e.lastSeen = 0.6;
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Frame update
+  // -------------------------------------------------------------------------
+
+  update(dt: number, time: number, targets: CombatTarget[]): void {
+    this.clock += dt;
+    for (const e of this.units) {
+      if (!e.alive) {
+        this.updateDeath(e, dt);
+        continue;
+      }
+
+      e.speedNow = 0;
+      this.updatePerception(e, dt, targets);
+      if (e.alive) this.updateBehavior(e, dt, time, targets);
+      if (e.alive) this.updateAnimation(e, dt);
+    }
+    this.separate();
+  }
+
+  private eyeOf(e: EnemyUnit): Vector3Like {
+    return { x: e.feet.x, y: e.feet.y + 1.58, z: e.feet.z };
+  }
+
+  private muzzleOf(e: EnemyUnit): Vector3Like {
+    const s = Math.sin(e.yaw);
+    const c = Math.cos(e.yaw);
+    return {
+      x: e.feet.x + s * 0.55 + c * 0.2,
+      y: e.feet.y + 1.42,
+      z: e.feet.z + c * 0.55 - s * 0.2,
+    };
+  }
+
+  private updatePerception(e: EnemyUnit, dt: number, targets: CombatTarget[]): void {
+    e.forward.x = Math.sin(e.yaw);
+    e.forward.z = Math.cos(e.yaw);
+    const eye = this.eyeOf(e);
+
+    let best: CombatTarget | null = null;
+    let bestDist = Infinity;
+    for (const t of targets) {
+      const dist = Math.hypot(t.feet.x - e.feet.x, t.feet.z - e.feet.z);
+      if (dist > 90 || dist > bestDist) continue;
+      let range = e.state === 'alerted' ? 84 : e.state === 'suspicious' ? 58 : 36;
+      if (t.id === 'player') {
+        range *= stanceVisibility(t.stance);
+        if (t.sprinting) range *= 1.08;
+      }
+      const fov = e.state === 'alerted' ? 152 : e.state === 'suspicious' ? 122 : 96;
+      if (!this.world.perception.canSee(eye, e.forward, t.eye, { fovDeg: fov, maxRange: range })) continue;
+      best = t;
+      bestDist = dist;
+    }
+
+    if (best) {
+      const vis = best.id === 'player' ? stanceVisibility(best.stance) : 1;
+      const reaction = e.state === 'alerted' ? 0.2 : (0.55 + bestDist / 70) * (vis < 0.8 ? 1.35 : 1);
+      e.awareness = Math.min(1.05, e.awareness + dt / Math.max(0.18, reaction));
+      e.targetId = best.id;
+      e.lastKnown = { x: best.feet.x, y: best.feet.y, z: best.feet.z };
+      e.lastSeen = 0;
+
+      if (e.state !== 'alerted' && e.awareness >= 1) {
+        this.becomeAlerted(e, e.lastKnown, true);
+      } else if (e.state === 'idle' && e.awareness > 0.3) {
+        e.state = 'suspicious';
+        e.investigate = { ...e.lastKnown };
+        e.scanTimer = 0;
+        e.path = [];
+        e.pathIndex = 0;
+        e.repathTimer = 0;
+        e.coverPos = null;
+        e.inCover = false;
+      }
+    } else {
+      e.lastSeen += dt;
+      if (e.state === 'alerted') {
+        e.awareness = Math.max(0.82, e.awareness - dt * 0.08);
+        if (e.lastSeen > 0.9) e.targetId = null;
+      } else {
+        e.awareness = Math.max(0, e.awareness - dt * 0.2);
+      }
+    }
+  }
+
+  private becomeAlerted(e: EnemyUnit, position: Vector3Like | null, emitRadio: boolean): void {
+    if (e.state === 'alerted' || !e.alive) return;
+    e.state = 'alerted';
+    e.awareness = 1;
+    if (position) e.lastKnown = { ...position };
+    e.lastSeen = 0;
+    e.targetId = null;
+    e.investigate = null;
+    e.scanTimer = 0;
+    e.wasVisible = false;
+    e.coverPos = null;
+    e.inCover = false;
+    e.coverTimer = 0.25;
+    e.burstLeft = 0;
+    e.path = [];
+    e.pathIndex = 0;
+    e.repathTimer = 0;
+
+    if (emitRadio && position) {
+      this.pendingEvents.push({ type: 'radio', enemyId: e.id, position: { ...position } });
+      this.shareContact(e.id, position, 30);
+    }
+  }
+
+  private updateBehavior(e: EnemyUnit, dt: number, time: number, targets: CombatTarget[]): void {
+    switch (e.state) {
+      case 'idle':
+        this.idleBehavior(e, dt, time);
+        break;
+      case 'suspicious':
+        this.suspiciousBehavior(e, dt);
+        break;
+      case 'alerted':
+        this.alertedBehavior(e, dt, time, targets);
+        break;
+    }
+  }
+
+  private idleBehavior(e: EnemyUnit, dt: number, time: number): void {
+    e.coverPos = null;
+    e.inCover = false;
+    if (e.patrol.length > 1) {
+      if (e.patrolWait > 0) {
+        e.patrolWait -= dt;
+        e.yaw = turnYaw(e.yaw, e.spawnYaw + Math.sin(time * 0.6 + e.scanPhase) * 0.35, dt, 1.4);
+        return;
+      }
+      if (e.path.length === 0 || e.pathIndex >= e.path.length) {
+        e.path = this.world.nav.findPath(e.feet, e.patrol[e.patrolIndex]);
+        e.pathIndex = 0;
+      }
+      if (e.path.length > 0) {
+        e.speedNow = 1.9;
+        const step = advanceAlongPath(e.feet, e.path, e.pathIndex, 1.9, dt, this.world.heightAt, 0.5);
+        e.pathIndex = step.index;
+        if (step.moved) e.yaw = turnYaw(e.yaw, Math.atan2(step.dx, step.dz), dt, 4.5);
+        if (step.arrived) {
+          e.path = [];
+          e.pathIndex = 0;
+          e.patrolIndex = (e.patrolIndex + 1) % e.patrol.length;
+          e.patrolWait = 2.6;
+        }
+      }
+    } else {
+      e.yaw = turnYaw(e.yaw, e.spawnYaw + Math.sin(time * 0.5 + e.scanPhase) * 0.22, dt, 1.2);
+    }
+  }
+
+  private suspiciousBehavior(e: EnemyUnit, dt: number): void {
+    const inv = e.investigate;
+    if (inv) {
+      const dist = Math.hypot(inv.x - e.feet.x, inv.z - e.feet.z);
+      if (dist > 1.8) {
+        this.moveToward(e, inv, 2.7, dt);
+        e.scanTimer = 0;
+        return;
+      }
+      e.investigate = null;
+      e.scanTimer = 0;
+      e.scanYaw = e.yaw;
+      e.path = [];
+      e.pathIndex = 0;
+    }
+
+    e.scanTimer += dt;
+    const sweep = e.scanYaw + Math.sin(e.scanTimer * 1.5 + e.scanPhase) * 0.9;
+    e.yaw = turnYaw(e.yaw, sweep, dt, 2.4);
+
+    if (e.scanTimer > 5.5) {
+      const toPost = Math.hypot(e.post.x - e.feet.x, e.post.z - e.feet.z);
+      if (toPost > 1.4) {
+        if (this.moveToward(e, e.post, 2.3, dt)) {
+          e.state = 'idle';
+          e.awareness = Math.min(e.awareness, 0.08);
+          e.patrolWait = 0.4;
+        }
+      } else {
+        e.state = 'idle';
+        e.awareness = Math.min(e.awareness, 0.08);
+        e.patrolWait = 0.4;
+      }
+    }
+  }
+
+  private alertedBehavior(e: EnemyUnit, dt: number, time: number, targets: CombatTarget[]): void {
+    const visible = e.targetId !== null && e.lastSeen < 0.4;
+    const target = visible ? (targets.find((t) => t.id === e.targetId) ?? null) : null;
+    e.coverTimer -= dt;
+
+    if (target && visible) {
+      const targetChest = { x: target.feet.x, y: target.feet.y + 1.16, z: target.feet.z };
+
+      // Pick a shoulder-peek cover spot when the fight starts or on periodic pushes.
+      if (e.coverTimer <= 0 && !e.coverPos) {
+        e.coverTimer = 2.4;
+        const cover = this.world.nav.findCover(e.feet, target.feet, 15);
+        if (cover) {
+          const d = Math.hypot(cover.x - e.feet.x, cover.z - e.feet.z);
+          if (d > 1.0) {
+            e.coverPos = cover;
+            e.inCover = false;
+            e.path = [];
+            e.repathTimer = 0;
+          } else {
+            e.coverPos = cover;
+            e.inCover = true;
+          }
+        }
+      }
+
+      if (e.coverPos && !e.inCover) {
+        e.burstLeft = 0;
+        const arrived = this.moveToward(e, e.coverPos, 4.6, dt);
+        if (arrived || Math.hypot(e.coverPos.x - e.feet.x, e.coverPos.z - e.feet.z) < 1.1) {
+          e.feet.x = e.coverPos.x;
+          e.feet.z = e.coverPos.z;
+          e.feet.y = this.world.heightAt(e.feet.x, e.feet.z);
+          e.inCover = true;
+          e.path = [];
+          e.pathIndex = 0;
+          e.repathTimer = 0.35;
+          e.coverTimer = 3.2 + Math.random() * 1.6;
+        }
+      }
+
+      if (!e.coverPos || e.inCover) {
+        // Hold cover, face the target and keep firing bursts.
+        e.yaw = turnYaw(e.yaw, Math.atan2(target.feet.x - e.feet.x, target.feet.z - e.feet.z), dt, 8);
+        this.tryShoot(e, dt, target, targetChest);
+
+        // In cover and still in contact: sometimes shift to a closer flank spot.
+        if (e.inCover && e.coverTimer <= 0) {
+          e.coverTimer = 4.2 + Math.random() * 1.8;
+          if (Math.random() < 0.5) {
+            const alt = this.world.nav.findCover(e.feet, target.feet, 10);
+            if (alt && Math.hypot(alt.x - e.feet.x, alt.z - e.feet.z) > 1.4) {
+              e.coverPos = alt;
+              e.inCover = false;
+              e.path = [];
+              e.repathTimer = 0;
+            }
+          }
+        }
+      }
+      e.wasVisible = true;
+      return;
+    }
+
+    // No current sight: reload on the move if needed, then push the last known position.
+    if (e.reloadTimer > 0) e.reloadTimer -= dt;
+    e.burstLeft = 0;
+    if (e.wasVisible) {
+      e.wasVisible = false;
+      e.scanYaw = e.yaw;
+      e.scanTimer = 0;
+      e.scanPhase = Math.random() * 6;
+      e.coverPos = null;
+      e.inCover = false;
+      e.path = [];
+      e.pathIndex = 0;
+      e.repathTimer = 0;
+    }
+
+    if (e.lastKnown && e.lastSeen < 8.5) {
+      const dist = Math.hypot(e.lastKnown.x - e.feet.x, e.lastKnown.z - e.feet.z);
+      if (dist > 3.2) {
+        this.moveToward(e, e.lastKnown, 3.6, dt);
+        e.scanTimer = 0;
+        return;
+      }
+      // Reached the last known spot: scan, then widen the search as suspicious.
+      e.scanTimer += dt;
+      const sweep = e.scanYaw + Math.sin(time * 1.6 + e.scanPhase) * 0.85;
+      e.yaw = turnYaw(e.yaw, sweep, dt, 2.6);
+      if (e.scanTimer > 4.5) {
+        const around = this.world.nav.randomPointNear(e.lastKnown, 8) ?? { ...e.post };
+        e.state = 'suspicious';
+        e.awareness = 0.55;
+        e.investigate = around;
+        e.scanTimer = 0;
+        e.coverPos = null;
+        e.inCover = false;
+        e.path = [];
+        e.repathTimer = 0;
+      }
+      return;
+    }
+
+    if (e.lastKnown) {
+      const around = this.world.nav.randomPointNear(e.lastKnown, 7) ?? { ...e.post };
+      e.state = 'suspicious';
+      e.awareness = 0.55;
+      e.investigate = around;
+      e.scanTimer = 0;
+      e.coverPos = null;
+      e.inCover = false;
+      e.path = [];
+      e.repathTimer = 0;
+    } else {
+      e.state = 'suspicious';
+      e.awareness = 0.45;
+      e.investigate = null;
+      e.scanTimer = 0;
+      e.coverPos = null;
+      e.inCover = false;
+      e.scanYaw = e.yaw;
+    }
+  }
+
+  private tryShoot(e: EnemyUnit, dt: number, target: CombatTarget, targetChest: Vector3Like): void {
+    if (e.reloadTimer > 0) {
+      e.reloadTimer -= dt;
+      return;
+    }
+    e.fireTimer -= dt;
+
+    const eye = this.eyeOf(e);
+    if (e.burstLeft <= 0) {
+      if (e.fireTimer > 0) return;
+      // Only start a burst with a clear line of fire to the target.
+      if (!this.world.perception.hasLineOfSight(eye, targetChest)) return;
+      e.burstLeft = 2 + Math.floor(Math.random() * 3);
+      e.fireTimer = 0.05;
+      return;
+    }
+
+    if (e.fireTimer > 0) return;
+    const muzzle = this.muzzleOf(e);
+    const shotOrigin = { x: muzzle.x, y: muzzle.y, z: muzzle.z };
+    if (!this.world.perception.hasLineOfSight(shotOrigin, targetChest)) {
+      e.burstLeft = 0;
+      return;
+    }
+
+    e.burstLeft--;
+    e.fireTimer = 0.11 + Math.random() * 0.035;
+    e.roundsLeft--;
+    if (e.roundsLeft <= 0) {
+      e.roundsLeft = 30;
+      e.reloadTimer = 2.3;
+      e.burstLeft = 0;
+    }
+
+    const dist = Math.hypot(target.feet.x - e.feet.x, target.feet.z - e.feet.z);
+    let hitChance = 0.44 * clamp(1 - dist / 88, 0.16, 1);
+    if (target.id === 'player') {
+      if (target.stance === 'prone') hitChance *= 0.62;
+      else if (target.stance === 'crouch') hitChance *= 0.82;
+      if (target.sprinting) hitChance *= 0.62;
+      else if (target.speed > 1.2) hitChance *= 0.8;
+    }
+    if (e.speedNow > 0.5) hitChance *= 0.5;
+    if (e.inCover) hitChance *= 0.85;
+    hitChance = clamp(hitChance, 0.04, 0.62);
+
+    const hit = Math.random() < hitChance;
+    const aim: Vector3Like = hit
+      ? { x: targetChest.x, y: targetChest.y + Math.random() * 0.45, z: targetChest.z }
+      : {
+          x: targetChest.x + (Math.random() - 0.5) * 2.8,
+          y: targetChest.y + (Math.random() * 1.2 - 0.2),
+          z: targetChest.z + (Math.random() - 0.5) * 2.8,
+        };
+
+    this.pendingEvents.push({
+      type: 'shot',
+      enemyId: e.id,
+      from: muzzle,
+      to: aim,
+      hit,
+      targetId: target.id,
+    });
+    if (hit) {
+      this.pendingEvents.push({
+        type: 'damage',
+        targetId: target.id,
+        team: target.team,
+        amount: 8 + Math.random() * 5,
+        enemyId: e.id,
+      });
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Movement, animation, separation
+  // -------------------------------------------------------------------------
+
+  private moveToward(e: EnemyUnit, goal: Vector3Like, speed: number, dt: number): boolean {
+    e.repathTimer -= dt;
+    e.speedNow = speed;
+
+    const goalMoved = !Number.isFinite(e.pathGoalX) || Math.hypot(goal.x - e.pathGoalX, goal.z - e.pathGoalZ) > 1.2;
+    if (e.path.length === 0 || e.pathIndex >= e.path.length || e.repathTimer <= 0 || goalMoved) {
+      e.path = this.world.nav.findPath(e.feet, goal);
+      e.pathIndex = 0;
+      e.pathGoalX = goal.x;
+      e.pathGoalZ = goal.z;
+      e.repathTimer = e.path.length > 0 ? 1.3 : 0.4;
+    }
+
+    if (e.path.length === 0 || e.pathIndex >= e.path.length) {
+      e.speedNow = 0;
+      return Math.hypot(goal.x - e.feet.x, goal.z - e.feet.z) < 1.5;
+    }
+
+    const step = advanceAlongPath(e.feet, e.path, e.pathIndex, speed, dt, this.world.heightAt, 0.45);
+    e.pathIndex = step.index;
+    if (step.moved) {
+      e.yaw = turnYaw(e.yaw, Math.atan2(step.dx, step.dz), dt, 7);
+    } else {
+      e.speedNow = 0;
+    }
+    if (step.arrived) {
+      e.path = [];
+      e.pathIndex = 0;
+      e.repathTimer = 0.35;
+      e.speedNow = 0;
+      return true;
+    }
+    return false;
+  }
+
+  private applyModelPose(e: EnemyUnit): void {
+    e.model.group.position.set(e.feet.x, e.feet.y, e.feet.z);
+    e.model.group.rotation.y = e.yaw;
+  }
+
+  private updateAnimation(e: EnemyUnit, dt: number): void {
+    this.applyModelPose(e);
+    e.model.group.rotation.z = 0;
+    const target = e.speedNow > 0.25 ? 1 : 0;
+    e.animMove += (target - e.animMove) * (1 - Math.exp(-10 * dt));
+    e.walkPhase += dt * (1.6 + e.speedNow * 2.4) * (target > 0 ? 1 : 0);
+    const swing = Math.sin(e.walkPhase) * 0.62 * e.animMove;
+    e.model.legL.rotation.x = swing;
+    e.model.legR.rotation.x = -swing;
+
+    const marker = e.model.marker;
+    if (marker) {
+      const show = e.state === 'alerted';
+      marker.visible = show;
+      if (show) marker.position.y = 2.18 + Math.sin(this.clock * 3 + e.scanPhase) * 0.04;
+    }
+  }
+
+  private updateDeath(e: EnemyUnit, dt: number): void {
+    e.deathT = Math.min(e.deathT + dt, 0.6);
+    const k = Math.min(1, e.deathT / 0.42);
+    const eased = k * k * (3 - 2 * k);
+    const group = e.model.group;
+    group.position.set(e.feet.x, e.feet.y + 0.05 * eased, e.feet.z);
+    group.rotation.y = e.yaw;
+    group.rotation.z = e.fallSide * 1.46 * eased;
+    e.model.legL.rotation.x *= 0.9;
+    e.model.legR.rotation.x *= 0.9;
+    if (e.model.marker) e.model.marker.visible = false;
+  }
+
+  private separate(): void {
+    const alive = this.units.filter((u) => u.alive);
+    for (let i = 0; i < alive.length; i++) {
+      for (let j = i + 1; j < alive.length; j++) {
+        const a = alive[i];
+        const b = alive[j];
+        let dx = b.feet.x - a.feet.x;
+        let dz = b.feet.z - a.feet.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist >= 0.85) continue;
+        if (dist < 0.001) {
+          dx = 1;
+          dz = 0;
+        } else {
+          dx /= dist;
+          dz /= dist;
+        }
+        const push = (0.85 - Math.min(dist, 0.85)) * 0.5;
+        a.feet.x -= dx * push;
+        a.feet.z -= dz * push;
+        b.feet.x += dx * push;
+        b.feet.z += dz * push;
+        a.feet.y = this.world.heightAt(a.feet.x, a.feet.z);
+        b.feet.y = this.world.heightAt(b.feet.x, b.feet.z);
+      }
+    }
+  }
+}

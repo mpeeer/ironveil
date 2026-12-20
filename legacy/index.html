@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#070a0c" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23070a0c'/%3E%3Cpath d='M16 4l10 12-10 12L6 16z' fill='none' stroke='%23f0a33b' stroke-width='3'/%3E%3C/svg%3E" />
+    <title>IRONVEIL — Tactical Operations</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas" aria-label="Game view"></canvas>
+
+      <div id="fx-vignette"></div>
+      <div id="fx-grain"></div>
+      <div id="fx-damage"></div>
+      <div id="fx-lowhealth"></div>
+
+      <div id="scope-overlay" class="hidden">
+        <div class="scope-shadow"></div>
+        <div class="scope-reticle">
+          <i class="sr-line sr-h"></i>
+          <i class="sr-line sr-v"></i>
+          <i class="sr-dot"></i>
+          <i class="sr-mil m1"></i><i class="sr-mil m2"></i><i class="sr-mil m3"></i>
+          <i class="sr-mil m4"></i><i class="sr-mil m5"></i><i class="sr-mil m6"></i>
+          <i class="sr-mil m7"></i><i class="sr-mil m8"></i><i class="sr-mil m9"></i>
+        </div>
+        <div class="scope-readout"><span>MK14 // 8×</span><span id="scope-range">RANGE —</span></div>
+      </div>
+
+      <!-- IN-GAME HUD -->
+      <div id="hud" class="hidden">
+        <div id="hud-compass">
+          <canvas id="compass-canvas" width="640" height="52"></canvas>
+          <div id="compass-bearing">000</div>
+        </div>
+
+        <div id="hud-objectives">
+          <div class="hud-overline"><i></i> CURRENT OBJECTIVE <span id="objective-index">01 / 04</span></div>
+          <div id="objective-text">Advance to the checkpoint</div>
+          <div id="objective-meta"><span id="objective-dist">— M</span><span id="objective-extra"></span></div>
+        </div>
+
+        <div id="hud-map">
+          <div class="map-frame"><canvas id="minimap-canvas" width="400" height="400"></canvas></div>
+          <div class="map-cap"><span>TAC-MAP</span><span id="map-grid">GRID 04-17</span></div>
+        </div>
+
+        <div id="hud-vitals">
+          <div class="squad-head"><span class="chev">▰</span> REAPER 2-1 <span class="squad-role">TASK FORCE 7</span></div>
+          <div class="vital">
+            <span class="v-label">HUNTER</span>
+            <div class="v-bar health"><i id="health-fill"></i></div>
+            <span class="v-num" id="health-num">100</span>
+          </div>
+          <div class="vital small">
+            <span class="v-label">STAMINA</span>
+            <div class="v-bar stamina"><i id="stamina-fill"></i></div>
+            <span class="v-num" id="stance-num">STAND</span>
+          </div>
+          <div class="squad-mate">
+            <span class="mate-dot" id="ally-dot"></span>
+            <span class="mate-name">MAKO</span>
+            <span id="ally-status">FOLLOWING</span>
+            <span class="mate-key">[F] ORDER</span>
+          </div>
+          <div class="equip-row">
+            <span class="equip"><b>H</b> MEDKIT <em id="med-count">2</em></span>
+            <span class="equip"><b>G</b> FRAG <em id="frag-count">3</em></span>
+          </div>
+        </div>
+
+        <div id="hud-weapon">
+          <div class="weapon-top">
+            <span id="weapon-name">M4A1 CARBINE</span>
+            <span id="fire-mode" class="mode-tag">AUTO</span>
+          </div>
+          <div class="ammo-row">
+            <span id="ammo-mag">30</span><span class="ammo-slash">/</span><span id="ammo-reserve">180</span>
+          </div>
+          <div class="weapon-sub"><span id="weapon-caliber">5.56×45 MM</span><span id="reload-hint">[R] RELOAD</span></div>
+          <div id="weapon-slots">
+            <span data-slot="0" class="slot active"><b>1</b> M4A1</span>
+            <span data-slot="1" class="slot"><b>2</b> MK14</span>
+            <span data-slot="2" class="slot"><b>3</b> M17</span>
+          </div>
+        </div>
+
+        <div id="killfeed"></div>
+
+        <div id="radio-box" class="hidden">
+          <div class="radio-head">
+            <span class="radio-wave"><i></i><i></i><i></i><i></i></span>
+            <span id="radio-speaker">OVERWATCH</span>
+            <span class="radio-channel">ENC // 14.250</span>
+          </div>
+          <div id="radio-text"></div>
+        </div>
+
+        <div id="interact-prompt" class="hidden">
+          <span class="key-chip">E</span>
+          <span id="interact-text">HOLD TO INTERACT</span>
+          <div class="interact-bar"><i id="interact-progress"></i></div>
+        </div>
+
+        <div id="crosshair">
+          <i class="ch-dot"></i>
+          <i class="ch-line ch-top"></i>
+          <i class="ch-line ch-right"></i>
+          <i class="ch-line ch-bottom"></i>
+          <i class="ch-line ch-left"></i>
+        </div>
+        <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
+
+        <div id="stance-pill">STANDING</div>
+
+        <div id="mission-timer" class="hidden">
+          <span class="timer-label">QRF INBOUND</span>
+          <span id="timer-value">00:40</span>
+        </div>
+
+        <div id="event-banner" class="hidden"><span class="event-mark">//</span><span id="event-text">CONTACT</span></div>
+        <div id="toast" class="hidden"></div>
+
+        <div id="reload-ring" class="hidden">
+          <div class="reload-label">RELOADING</div>
+          <div class="reload-bar"><i id="reload-fill"></i></div>
+        </div>
+      </div>
+
+      <!-- MENU & SCREENS -->
+      <div id="overlay">
+        <!-- MAIN MENU -->
+        <section id="screen-menu" class="screen active" data-screen="menu">
+          <div class="menu-shade"></div>
+          <header class="topbar">
+            <div class="brand-mark"><span class="brand-glyph">◆</span> IRONVEIL <span class="brand-sub">TACTICAL OPERATIONS</span></div>
+            <div class="top-meta"><span>TF-7 // EYES ONLY</span><span class="live-dot"></span><span>SECURE CHANNEL</span></div>
+          </header>
+
+          <div class="menu-main">
+            <div class="menu-kicker"><span>KARVINA</span><span class="slash">/</span><span>2031</span><span class="slash">/</span><span>CLASSIFIED</span></div>
+            <h1 class="title">IRON<span>VEIL</span></h1>
+            <p class="menu-tag">No respawns. No heroes. Only the mission.</p>
+            <nav class="menu-nav">
+              <button class="btn btn-primary" id="btn-continue"><span class="btn-index">01</span><span id="btn-continue-label">START CAMPAIGN</span><span class="btn-arrow">→</span></button>
+              <button class="btn" id="btn-campaign"><span class="btn-index">02</span>OPERATIONS<span class="btn-arrow">→</span></button>
+              <button class="btn" id="btn-manual"><span class="btn-index">03</span>FIELD MANUAL<span class="btn-arrow">→</span></button>
+              <button class="btn" id="btn-settings"><span class="btn-index">04</span>SETTINGS<span class="btn-arrow">→</span></button>
+            </nav>
+            <div class="menu-record">
+              <div class="rec-item"><span class="rec-label">OPERATIONS CLEARED</span><span class="rec-val" id="rec-missions">0 / 3</span></div>
+              <div class="rec-item"><span class="rec-label">CONFIRMED KILLS</span><span class="rec-val" id="rec-kills">0</span></div>
+              <div class="rec-item"><span class="rec-label">ACCURACY</span><span class="rec-val" id="rec-accuracy">—</span></div>
+              <div class="rec-item"><span class="rec-label">TIME IN FIELD</span><span class="rec-val" id="rec-time">00:00</span></div>
+            </div>
+          </div>
+
+          <aside class="menu-side-card">
+            <div class="msc-head"><span class="live-dot"></span> NEXT FRAGMENT</div>
+            <div class="msc-code" id="menu-next-code">01 // COLD OPEN</div>
+            <div class="msc-title" id="menu-next-title">BORDER RUN</div>
+            <p id="menu-next-desc">Duskwatch checkpoint has gone dark. Cross the valley, clear the outpost, and bring home what Black Meridian is hiding.</p>
+            <div class="msc-meta"><span>DUSKWATCH VALLEY</span><span>0500 HRS</span></div>
+          </aside>
+
+          <footer class="menu-footer">
+            <span>© 2031 TASK FORCE 7 — JOINT SPECIAL OPERATIONS COMMAND</span>
+            <span class="footer-mid">BUILD 1.0.0 // WEBGL</span>
+            <span>DESKTOP // MOUSE + KEYBOARD</span>
+          </footer>
+        </section>
+
+        <!-- CAMPAIGN SELECT -->
+        <section id="screen-campaign" class="screen" data-screen="campaign">
+          <div class="panel-wrap">
+            <header class="panel-head">
+              <div>
+                <button class="crumb" data-back="menu">← HQ</button>
+                <div class="overline">CAMPAIGN // OPERATION IRONVEIL</div>
+                <h2>FIELD OPERATIONS</h2>
+              </div>
+              <div class="head-record"><span>TF-7 RECORD</span><b id="campaign-record">0 CLEARED</b></div>
+            </header>
+            <div id="mission-list" class="mission-list"></div>
+            <footer class="panel-foot">
+              <button class="btn btn-ghost" id="btn-reset-campaign">RESET CAMPAIGN PROGRESS</button>
+              <button class="btn" data-back="menu">RETURN TO HQ</button>
+            </footer>
+          </div>
+        </section>
+
+        <!-- BRIEFING -->
+        <section id="screen-briefing" class="screen" data-screen="briefing">
+          <div class="panel-wrap wide">
+            <header class="panel-head">
+              <div>
+                <button class="crumb" data-back="campaign">← OPERATIONS</button>
+                <div class="overline" id="brief-overline">OPERATION 01 // COLD OPEN</div>
+                <h2 id="brief-title">BORDER RUN</h2>
+              </div>
+              <div class="brief-stamp">TOP SECRET<span>EYES ONLY</span></div>
+            </header>
+            <div class="brief-grid">
+              <div class="brief-left">
+                <div class="meta-grid">
+                  <div><span>LOCATION</span><b id="brief-location">DUSKWATCH VALLEY, KARVINA</b></div>
+                  <div><span>LOCAL TIME</span><b id="brief-time">05:10</b></div>
+                  <div><span>DATE</span><b id="brief-date">14 MAR 2031</b></div>
+                  <div><span>CONDITIONS</span><b id="brief-weather">LOW VIS // CLEAR</b></div>
+                </div>
+                <div class="brief-section">
+                  <h3><span>01</span> SITUATION</h3>
+                  <div id="brief-sitrep"></div>
+                </div>
+                <div class="brief-section">
+                  <h3><span>02</span> OBJECTIVES</h3>
+                  <ol id="brief-objectives"></ol>
+                </div>
+              </div>
+              <div class="brief-right">
+                <div class="brief-section">
+                  <h3><span>03</span> TACTICAL OVERVIEW</h3>
+                  <div class="brief-map-frame"><canvas id="brief-map" width="520" height="380"></canvas><div class="map-scan"></div></div>
+                </div>
+                <div class="brief-section">
+                  <h3><span>04</span> LOADOUT</h3>
+                  <div class="loadout-row">
+                    <div><span>PRIMARY</span><b>M4A1 CARBINE</b><i>5.56 // 30 RDS // AUTO</i></div>
+                    <div><span>MARKSMAN</span><b>MK14 EBR</b><i>7.62 // 10 RDS // 8×</i></div>
+                    <div><span>SIDEARM</span><b>M17</b><i>9MM // 17 RDS</i></div>
+                  </div>
+                </div>
+                <div class="brief-section">
+                  <h3><span>05</span> ATTACHED UNIT</h3>
+                  <div class="asset-row"><span class="asset-badge">M</span><div><b>CPL. “MAKO” TORRES</b><p>Designated marksman. Follows your lead, engages visible hostiles. <kbd>F</kbd> toggles follow / hold.</p></div></div>
+                </div>
+              </div>
+            </div>
+            <footer class="panel-foot">
+              <div class="foot-note">NO CHECKPOINTS // DEATH RESTARTS THE OPERATION</div>
+              <div class="foot-actions">
+                <button class="btn" id="btn-brief-back">BACK</button>
+                <button class="btn btn-primary" id="btn-brief-deploy"><span class="btn-index">▶</span> BEGIN OPERATION</button>
+              </div>
+            </footer>
+          </div>
+        </section>
+
+        <!-- FIELD MANUAL -->
+        <section id="screen-manual" class="screen" data-screen="manual">
+          <div class="panel-wrap wide">
+            <header class="panel-head">
+              <div>
+                <button class="crumb" data-back="menu">← HQ</button>
+                <div class="overline">FIELD MANUAL // REAPER 2-1</div>
+                <h2>OPERATOR'S HANDBOOK</h2>
+              </div>
+              <div class="head-record"><span>DOC</span><b>TF7-FM-01</b></div>
+            </header>
+            <div class="manual-grid">
+              <div class="manual-col">
+                <h3>MOVEMENT</h3>
+                <div class="keyrow"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><b>Move</b></div>
+                <div class="keyrow"><span><kbd>SHIFT</kbd></span><b>Sprint — drains stamina</b></div>
+                <div class="keyrow"><span><kbd>C</kbd></span><b>Toggle crouch</b></div>
+                <div class="keyrow"><span><kbd>Z</kbd></span><b>Toggle prone</b></div>
+                <div class="keyrow"><span><kbd>SPACE</kbd></span><b>Jump</b></div>
+                <div class="keyrow"><span><kbd>ESC</kbd></span><b>Pause / field menu</b></div>
+                <h3>COMBAT</h3>
+                <div class="keyrow"><span><kbd>MOUSE 1</kbd></span><b>Fire</b></div>
+                <div class="keyrow"><span><kbd>MOUSE 2</kbd></span><b>Hold to aim down sights</b></div>
+                <div class="keyrow"><span><kbd>R</kbd></span><b>Reload</b></div>
+                <div class="keyrow"><span><kbd>B</kbd></span><b>Toggle fire mode (M4A1)</b></div>
+                <div class="keyrow"><span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></span><b>M4A1 / MK14 / M17</b></div>
+                <div class="keyrow"><span><kbd>G</kbd></span><b>Throw fragmentation grenade</b></div>
+                <div class="keyrow"><span><kbd>H</kbd></span><b>Use medkit (+55 health)</b></div>
+              </div>
+              <div class="manual-col">
+                <h3>SQUAD &amp; OBJECTIVES</h3>
+                <div class="keyrow"><span><kbd>E</kbd></span><b>Hold to interact / plant charges</b></div>
+                <div class="keyrow"><span><kbd>F</kbd></span><b>Order Mako to follow / hold</b></div>
+                <div class="keyrow"><span><kbd>Q</kbd></span><b>Cycle weapon</b></div>
+                <div class="keyrow"><span><kbd>SCROLL</kbd></span><b>Quick weapon cycle</b></div>
+                <h3>DOCTRINE</h3>
+                <ul class="doctrine">
+                  <li><b>Sound is position.</b> Gunfire alerts every hostile in earshot. Once contact starts, expect them to push your last known location.</li>
+                  <li><b>Aim true.</b> Bullets are physical projectiles with travel time and drop. The MK14 is zeroed for long range; the M4A1 wins close fights.</li>
+                  <li><b>Posture matters.</b> Crouch or go prone for a smaller silhouette and tighter shots. Enemies spot a prone operator much later.</li>
+                  <li><b>Cover works.</b> Concrete, HESCO and containers stop bullets and line of sight. Mako can only shoot what she can see.</li>
+                  <li><b>Count your rounds.</b> There are no ammo crates. Pick your fights; the red diamond on the TAC-MAP marks hostiles who are firing or close.</li>
+                </ul>
+                <div class="manual-note"><b>FIELD NOTE //</b> Hold <kbd>E</kbd> to complete timed interactions. Releasing early cancels the action.</div>
+              </div>
+            </div>
+            <footer class="panel-foot">
+              <div class="foot-note">TRAINING COMPLETE // GOOD HUNTING, HUNTER</div>
+              <div class="foot-actions"><button class="btn" data-back="menu">RETURN TO HQ</button></div>
+            </footer>
+          </div>
+        </section>
+
+        <!-- SETTINGS -->
+        <section id="screen-settings" class="screen" data-screen="settings">
+          <div class="panel-wrap narrow">
+            <header class="panel-head">
+              <div>
+                <div class="overline">FIELD CONFIGURATION</div>
+                <h2>SETTINGS</h2>
+              </div>
+              <div class="head-record"><span>PROFILE</span><b>HUNTER</b></div>
+            </header>
+            <div class="settings-list">
+              <div class="set-row">
+                <div><b>MOUSE SENSITIVITY</b><span>Look speed while aiming</span></div>
+                <div class="set-control"><input type="range" id="set-sens" min="0.2" max="3" step="0.05" value="1" /><output id="set-sens-val">1.00</output></div>
+              </div>
+              <div class="set-row">
+                <div><b>FIELD OF VIEW</b><span>Vertical camera angle</span></div>
+                <div class="set-control"><input type="range" id="set-fov" min="65" max="105" step="1" value="85" /><output id="set-fov-val">85°</output></div>
+              </div>
+              <div class="set-row">
+                <div><b>MASTER VOLUME</b><span>Weapons, radio and ambience</span></div>
+                <div class="set-control"><input type="range" id="set-volume" min="0" max="1" step="0.05" value="0.7" /><output id="set-volume-val">70%</output></div>
+              </div>
+              <div class="set-row">
+                <div><b>DIFFICULTY</b><span>Hostile damage, accuracy and awareness</span></div>
+                <div class="set-control seg" id="set-difficulty">
+                  <button type="button" data-diff="recruit">RECRUIT</button>
+                  <button type="button" data-diff="regular" class="active">REGULAR</button>
+                  <button type="button" data-diff="veteran">VETERAN</button>
+                </div>
+              </div>
+              <div class="set-row">
+                <div><b>INVERT VERTICAL LOOK</b><span>Push mouse forward to look down</span></div>
+                <div class="set-control"><button type="button" class="toggle" id="set-invert" aria-pressed="false"><i></i><span>OFF</span></button></div>
+              </div>
+              <div class="set-row">
+                <div><b>HUD MOTION</b><span>Camera lean into strafes</span></div>
+                <div class="set-control"><button type="button" class="toggle on" id="set-bob" aria-pressed="true"><i></i><span>ON</span></button></div>
+              </div>
+            </div>
+            <footer class="panel-foot">
+              <div class="foot-note">SETTINGS SAVE AUTOMATICALLY TO THIS BROWSER</div>
+              <div class="foot-actions"><button class="btn btn-primary" id="btn-settings-back">CONFIRM</button></div>
+            </footer>
+          </div>
+        </section>
+
+        <!-- PAUSE -->
+        <section id="screen-pause" class="screen dim" data-screen="pause">
+          <div class="pause-card">
+            <div class="overline">OPERATION SUSPENDED</div>
+            <h2>PAUSED</h2>
+            <div class="pause-obj"><span>CURRENT OBJECTIVE</span><b id="pause-objective">—</b></div>
+            <div class="pause-actions">
+              <button class="btn btn-primary" id="btn-pause-resume"><span class="btn-index">▶</span>RESUME OPERATION</button>
+              <button class="btn" id="btn-pause-restart">RESTART OPERATION</button>
+              <button class="btn" id="btn-pause-settings">SETTINGS</button>
+              <button class="btn btn-danger" id="btn-pause-abort">ABORT TO HQ</button>
+            </div>
+            <div class="pause-keys"><span><kbd>WASD</kbd> MOVE</span><span><kbd>C</kbd> CROUCH</span><span><kbd>Z</kbd> PRONE</span><span><kbd>R</kbd> RELOAD</span><span><kbd>E</kbd> INTERACT</span><span><kbd>F</kbd> SQUAD</span></div>
+          </div>
+        </section>
+
+        <!-- DEBRIEF -->
+        <section id="screen-debrief" class="screen dim" data-screen="debrief">
+          <div class="debrief-card">
+            <div class="debrief-top">
+              <div class="debrief-check">✓</div>
+              <div>
+                <div class="overline" id="debrief-overline">OPERATION 01 // AFTER-ACTION REPORT</div>
+                <h2>MISSION <span>COMPLETE</span></h2>
+                <div class="debrief-op" id="debrief-opname">COLD OPEN — BORDER RUN</div>
+              </div>
+            </div>
+            <div class="debrief-stats">
+              <div><span>HOSTILES NEUTRALIZED</span><b id="debrief-kills">0</b></div>
+              <div><span>HEADSHOTS</span><b id="debrief-headshots">0</b></div>
+              <div><span>ACCURACY</span><b id="debrief-accuracy">0%</b></div>
+              <div><span>TIME IN FIELD</span><b id="debrief-time">00:00</b></div>
+              <div><span>OPERATION SCORE</span><b id="debrief-score">0</b></div>
+            </div>
+            <div class="debrief-quote">
+              <div class="quote-label"><span class="live-dot"></span> TRANSMISSION // OVERWATCH</div>
+              <p id="debrief-quote"></p>
+            </div>
+            <div class="debrief-actions">
+              <button class="btn btn-primary" id="btn-debrief-next"><span class="btn-index">▶</span><span id="btn-debrief-next-label">NEXT OPERATION</span></button>
+              <button class="btn" id="btn-debrief-replay">REPLAY</button>
+              <button class="btn btn-ghost" id="btn-debrief-menu">RETURN TO HQ</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- KIA -->
+        <section id="screen-kia" class="screen dim kia" data-screen="kia">
+          <div class="kia-card">
+            <div class="overlines">SIGNAL LOST // REAPER 2-1</div>
+            <h2>KILLED IN ACTION</h2>
+            <p id="kia-line">Duskwatch Valley keeps its secrets. For now.</p>
+            <div class="kia-stats"><span>HOSTILES NEUTRALIZED <b id="kia-kills">0</b></span><span>TIME SURVIVED <b id="kia-time">00:00</b></span></div>
+            <div class="kia-actions">
+              <button class="btn btn-primary" id="btn-kia-retry"><span class="btn-index">↻</span>RETRY OPERATION</button>
+              <button class="btn" id="btn-kia-menu">ABORT TO HQ</button>
+            </div>
+            <div class="kia-tip" id="kia-tip">TIP // Use cover. Enemies shoot your last known position.</div>
+          </div>
+        </section>
+      </div>
+
+      <div id="lock-prompt" class="hidden">
+        <button id="btn-lock" class="lock-card">
+          <span class="lock-icon">◎</span>
+          <b>CLICK TO TAKE CONTROL</b>
+          <small>Mouse look is released. Click here to re-enter the operation.</small>
+        </button>
+      </div>
+
+      <div id="fps-counter" class="hidden">60 FPS</div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
