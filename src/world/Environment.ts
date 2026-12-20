@@ -103,6 +103,10 @@ interface Palette {
   rock: THREE.MeshStandardMaterial;
   trunk: THREE.MeshStandardMaterial;
   foliage: THREE.MeshStandardMaterial;
+  tent: THREE.MeshStandardMaterial;
+  tentDark: THREE.MeshStandardMaterial;
+  dish: THREE.MeshStandardMaterial;
+  flag: THREE.MeshStandardMaterial;
   pole: THREE.MeshStandardMaterial;
   console: THREE.MeshStandardMaterial;
   lamp: THREE.MeshStandardMaterial;
@@ -180,6 +184,7 @@ export class Environment {
   private readonly stationLights: THREE.PointLight[] = [];
 
   private supplyLid!: THREE.Group;
+  private radarDish: THREE.Group | null = null;
   private generatorOn = false;
   private relayOnline = false;
 
@@ -256,8 +261,10 @@ export class Environment {
     this.buildCovers();
     this.buildSupplyCache();
     this.buildHelipad();
+    this.buildStagingCamp();
     this.buildTrees();
     this.buildRocks();
+    this.buildGroundCover();
     this.buildMarker();
   }
 
@@ -298,6 +305,10 @@ export class Environment {
       rock: std(0xffffff, 0.98),
       trunk: std(0x5b4837, 1),
       foliage: std(0xffffff, 0.96),
+      tent: std(0x6f7556, 0.97),
+      tentDark: std(0x4c533e, 0.97),
+      dish: std(0xb9b5a5, 0.72, 0.16),
+      flag: std(0xd8963c, 0.85),
       pole: std(0x3a3f40, 0.62, 0.35),
       console: std(0x3d4442, 0.68, 0.25),
       lamp: new THREE.MeshStandardMaterial({
@@ -428,34 +439,52 @@ export class Environment {
 
   private buildTerrain(): void {
     const { terrainSize: size, terrainSegments: segments, seed } = this.config;
-    const geo = new THREE.PlaneGeometry(size, size, segments, segments);
-    geo.rotateX(-Math.PI / 2);
+    const plane = new THREE.PlaneGeometry(size, size, segments, segments);
+    plane.rotateX(-Math.PI / 2);
 
-    const pos = geo.attributes.position as THREE.BufferAttribute;
-    const colors = new Float32Array(pos.count * 3);
-    const grass = new THREE.Color(0x5d6a4b);
-    const dry = new THREE.Color(0x8b7f5d);
-    const rock = new THREE.Color(0x6d6b63);
-    const c = new THREE.Color();
-
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      const y = this.heightAt(x, z);
-      pos.setY(i, y);
-
-      const slope = Math.hypot(this.heightAt(x + 1.5, z) - y, this.heightAt(x, z + 1.5) - y) / 1.5;
-      const n = fbm(x * 0.032 + 3.7, z * 0.032 - 6.1, seed + 17, 3);
-      c.copy(grass).lerp(dry, clamp01(n * 1.75 - 0.25));
-      c.lerp(rock, clamp01(slope * 1.15 - 0.08));
-      c.multiplyScalar(0.9 + 0.2 * valueNoise(x * 0.08, z * 0.08, seed + 5));
-
-      colors[i * 3] = c.r;
-      colors[i * 3 + 1] = c.g;
-      colors[i * 3 + 2] = c.b;
+    const basePos = plane.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < basePos.count; i++) {
+      basePos.setY(i, this.heightAt(basePos.getX(i), basePos.getZ(i)));
     }
 
-    pos.needsUpdate = true;
+    // Convert to independent triangles so every face gets one flat colour. This
+    // gives the terrain its hand-painted low-poly facets without adding polygons.
+    const geo = plane.toNonIndexed();
+    plane.dispose();
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    const grassLow = new THREE.Color(0x4f6642);
+    const grass = new THREE.Color(0x68794e);
+    const dry = new THREE.Color(0x9b895e);
+    const rock = new THREE.Color(0x7b766c);
+    const peak = new THREE.Color(0x9a9382);
+    const c = new THREE.Color();
+
+    for (let i = 0, tri = 0; i < pos.count; i += 3, tri++) {
+      const x = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3;
+      const z = (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2)) / 3;
+      const y = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
+
+      const slope = Math.hypot(this.heightAt(x + 1.5, z) - this.heightAt(x - 1.5, z), this.heightAt(x, z + 1.5) - this.heightAt(x, z - 1.5)) / 3;
+      const patch = fbm(x * 0.03 + 3.7, z * 0.03 - 6.1, seed + 17, 3);
+      const grain = valueNoise(x * 0.13, z * 0.13, seed + 5);
+      const jitter = (hash2(tri, 23, seed) - 0.5) * 0.1;
+
+      c.copy(grassLow).lerp(grass, clamp01(patch * 2.5 - 0.2));
+      c.lerp(dry, clamp01((patch - 0.47) * 3.4) * 0.85);
+      c.lerp(rock, clamp01(slope * 1.08 - 0.07));
+      const ridge = clamp01((y - this.stationY - 4.5) / 19);
+      c.lerp(peak, ridge * clamp01(slope * 0.8 + 0.22) * 0.7);
+      c.multiplyScalar(0.9 + grain * 0.13 + jitter);
+
+      for (let j = 0; j < 3; j++) {
+        const o = (i + j) * 3;
+        colors[o] = c.r;
+        colors[o + 1] = c.g;
+        colors[o + 2] = c.b;
+      }
+    }
+
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
 
@@ -471,7 +500,8 @@ export class Environment {
     this.group.add(mesh);
 
     const vertices = new Float32Array(pos.array as ArrayLike<number>);
-    const indices = new Uint32Array(geo.index?.array as ArrayLike<number>);
+    const indices = new Uint32Array(pos.count);
+    for (let i = 0; i < indices.length; i++) indices[i] = i;
     this.physics.createStaticTrimesh(vertices, indices, 'terrain', 1);
   }
 
@@ -639,6 +669,9 @@ export class Environment {
     this.addFloodlight(-11.0, -19.0, b);
     this.addFloodlight(9.5, -9.0, b);
 
+    // Relay dish beside the command post; it turns slowly while the station stands.
+    this.buildRadarDish(11.5, -29.2, b);
+
     this.interactables.push(
       {
         id: 'generator',
@@ -661,6 +694,46 @@ export class Environment {
         enabled: false,
       },
     );
+  }
+
+  private buildRadarDish(x: number, z: number, baseY: number): void {
+    const plinth = this.boxMesh(1.15, 1.2, 1.15, this.mats.metalDark);
+    plinth.position.set(x, baseY + 0.6, z);
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    this.group.add(plinth);
+
+    const neck = new THREE.Mesh(this.unitCylinder, this.mats.metalOlive);
+    neck.scale.set(0.2, 1.5, 0.2);
+    neck.position.set(x, baseY + 1.95, z);
+    neck.castShadow = true;
+    this.group.add(neck);
+
+    const dish = new THREE.Group();
+    dish.position.set(x, baseY + 2.72, z);
+    const bowl = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.65, 0.26, 0.62, 8, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0xc7c2b1, roughness: 0.68, metalness: 0.14, flatShading: true, side: THREE.DoubleSide }),
+    );
+    bowl.position.y = 0.44;
+    bowl.rotation.x = 0.96;
+    bowl.castShadow = true;
+
+    const feed = this.boxMesh(0.055, 0.94, 0.055, this.mats.metalDark);
+    feed.position.set(0, 0.44 + 0.31, 0.34);
+    feed.rotation.x = 0.96;
+    const feedTip = this.boxMesh(0.15, 0.15, 0.15, this.mats.flag);
+    feedTip.position.set(0, 0.87, 0.62);
+    dish.add(bowl, feed, feedTip);
+    this.group.add(dish);
+    this.radarDish = dish;
+
+    this.physics.createStaticBox(
+      { x, y: baseY + 0.95, z },
+      { x: 0.65, y: 0.95, z: 0.65 },
+      { surface: 'metal', kind: 'structure' },
+    );
+    this.reserve(x, z, 2.2);
   }
 
   private addFloodlight(x: number, z: number, baseY: number): void {
@@ -722,9 +795,83 @@ export class Environment {
     });
   }
 
+  /** Small A-frame tents, crates and a guidon mark the staging area behind the spawn. */
+  private buildStagingCamp(): void {
+    this.buildTent(-10.8, 60.8, 0.32);
+    this.buildTent(11.2, 62.4, -0.28);
+    this.crateStack('crate-camp-a', -7.4, 64.2, 2, 0.16);
+    this.crateStack('crate-camp-b', -9.0, 65.0, 1, -0.12);
+
+    const fx = 6.4;
+    const fz = 61.4;
+    const base = this.heightAt(fx, fz);
+    const pole = new THREE.Mesh(this.unitCylinder, this.mats.pole);
+    pole.scale.set(0.07, 6.2, 0.07);
+    pole.position.set(fx, base + 3.1, fz);
+    pole.castShadow = true;
+    this.group.add(pole);
+    const banner = this.boxMesh(1.7, 1.02, 0.045, this.mats.flag);
+    banner.position.set(fx + 0.88, base + 5.42, fz);
+    banner.castShadow = true;
+    this.group.add(banner);
+    this.physics.createStaticCylinder({ x: fx, y: base + 3.1, z: fz }, 0.1, 3.1, { surface: 'metal', kind: 'structure' });
+    this.reserve(fx, fz, 1.7);
+  }
+
+  private buildTent(x: number, z: number, rotY: number): void {
+    const base = this.heightAt(x, z);
+    const width = 3.3;
+    const len = 4.3;
+    const height = 2.35;
+    const slope = Math.atan2(height, width * 0.5);
+    const roofLen = Math.hypot(width * 0.5, height) + 0.12;
+
+    const group = new THREE.Group();
+    group.position.set(x, base, z);
+    group.rotation.y = rotY;
+
+    for (const side of [-1, 1]) {
+      const roof = this.boxMesh(roofLen, 0.09, len, this.mats.tent);
+      roof.position.set(side * width * 0.25, height * 0.5 - 0.02, 0);
+      roof.rotation.z = -side * slope;
+      roof.castShadow = true;
+      roof.receiveShadow = true;
+      group.add(roof);
+    }
+
+    const back = this.boxMesh(width * 0.86, height * 0.78, 0.08, this.mats.tentDark);
+    back.position.set(0, height * 0.38, -len * 0.5 + 0.06);
+    group.add(back);
+
+    const door = this.boxMesh(0.96, 1.62, 0.06, this.mats.tentDark);
+    door.position.set(0, 0.81, len * 0.5 - 0.02);
+    group.add(door);
+
+    const ridge = this.boxMesh(0.11, 0.11, len + 0.24, this.mats.metalDark);
+    ridge.position.set(0, height + 0.02, 0);
+    group.add(ridge);
+
+    for (const sz of [-len * 0.5, len * 0.5]) {
+      const stake = this.boxMesh(0.09, 2.25, 0.09, this.mats.pole);
+      stake.position.set(0, 1.12, sz);
+      group.add(stake);
+    }
+
+    group.traverse((child) => {
+      if (child instanceof THREE.Mesh) child.castShadow = true;
+    });
+    this.group.add(group);
+    this.physics.createStaticBox(
+      { x, y: base + height * 0.44, z },
+      { x: width * 0.47, y: height * 0.44, z: len * 0.5 },
+      { rotationY: rotY, surface: 'wood', kind: 'structure' },
+    );
+    this.reserve(x, z, 3.5);
+  }
+
   // -------------------------------------------------------------------------
   // Cover & destructible props
-  // -------------------------------------------------------------------------
+  // ---------------------------------------------------------------------------
 
   private buildCovers(): void {
     // Spawn-side sandbags frame the road without blocking it.
@@ -743,6 +890,14 @@ export class Environment {
     this.concreteBarrier(4.5, 15.6, -0.08);
     this.hesco(-5.6, 9.5, 0.05);
     this.hesco(5.8, 8.4, -0.08);
+
+    // Mid-valley fighting positions: cover to break the line of sight of the
+    // road patrol without blocking either lane of the convoy route.
+    this.sandbagWall(-5.4, 25.2, 0.14);
+    this.concreteBarrier(5.6, 27.4, -0.2);
+    this.hesco(-8.8, 30.2, 0.32);
+    this.hesco(8.6, 22.0, -0.2);
+    this.sandbagWall(9.4, 33.0, -0.1);
 
     // Mid-valley containers and supply clutter.
     this.addContainer('container-rust', -15.0, 3.2, 0.08, this.mats.containerRust);
@@ -934,7 +1089,7 @@ export class Environment {
     const rnd = mulberry32(this.config.seed + 404);
     const trees: Array<{ x: number; z: number; s: number; rot: number; shade: number }> = [];
 
-    for (let tries = 0; tries < 1800 && trees.length < 84; tries++) {
+    for (let tries = 0; tries < 3200 && trees.length < 150; tries++) {
       const x = (rnd() * 2 - 1) * 100;
       const z = (rnd() * 2 - 1) * 100;
       const s = 0.8 + rnd() * 0.55;
@@ -968,8 +1123,9 @@ export class Environment {
     foliage.receiveShadow = true;
 
     const dummy = new THREE.Object3D();
-    const colorA = new THREE.Color(0x3f5a3c);
-    const colorB = new THREE.Color(0x66713f);
+    const colorA = new THREE.Color(0x35533c);
+    const colorB = new THREE.Color(0x74824a);
+    const colorGold = new THREE.Color(0xa5894a);
     const color = new THREE.Color();
 
     for (let i = 0; i < trees.length; i++) {
@@ -982,6 +1138,7 @@ export class Environment {
       trunk.setMatrixAt(i, dummy.matrix);
       foliage.setMatrixAt(i, dummy.matrix);
       color.copy(colorA).lerp(colorB, tree.shade);
+      if (tree.shade > 0.84) color.lerp(colorGold, (tree.shade - 0.84) * 5.2);
       foliage.setColorAt(i, color);
 
       // The collider covers the lower trunk so soldiers can use trees as cover.
@@ -1005,7 +1162,7 @@ export class Environment {
     const rnd = mulberry32(this.config.seed + 606);
     const rocks: Array<{ x: number; z: number; sx: number; sy: number; sz: number; rotX: number; rotY: number; rotZ: number; shade: number }> = [];
 
-    for (let tries = 0; tries < 700 && rocks.length < 34; tries++) {
+    for (let tries = 0; tries < 1300 && rocks.length < 66; tries++) {
       const x = (rnd() * 2 - 1) * 95;
       const z = (rnd() * 2 - 1) * 95;
       const s = 0.6 + rnd() * 1.05;
@@ -1057,6 +1214,98 @@ export class Environment {
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
     this.group.add(mesh);
+  }
+
+  /**
+   * Instanced grass tufts and low shrubs add ground detail for a few thousand
+   * triangles. They have no colliders and never block movement or bullets.
+   */
+  private buildGroundCover(): void {
+    const rnd = mulberry32(this.config.seed + 808);
+    const coverMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 1,
+      metalness: 0,
+      flatShading: true,
+      side: THREE.DoubleSide,
+    });
+
+    const tufts: Array<{ x: number; z: number; s: number; rot: number; shade: number }> = [];
+    for (let tries = 0; tries < 4200 && tufts.length < 360; tries++) {
+      const x = (rnd() * 2 - 1) * 98;
+      const z = (rnd() * 2 - 1) * 98;
+      if (this.isBlocked(x, z, 0.4)) continue;
+      const density = fbm(x * 0.035 + 11.4, z * 0.035 - 4.6, this.config.seed + 44, 2);
+      if (density < 0.44 && rnd() > 0.3) continue;
+      const s = 0.7 + rnd() * 0.85;
+      tufts.push({ x, z, s, rot: rnd() * Math.PI * 2, shade: rnd() });
+    }
+
+    const parts = [
+      new THREE.ConeGeometry(0.12, 0.64, 3, 1, true).translate(0, 0.32, 0),
+      new THREE.ConeGeometry(0.09, 0.5, 3, 1, true).rotateZ(0.42).translate(0.15, 0.25, 0.05),
+      new THREE.ConeGeometry(0.1, 0.54, 3, 1, true).rotateZ(-0.4).rotateX(0.25).translate(-0.14, 0.27, -0.05),
+    ];
+    const tuftGeo = mergeGeometries(parts) ?? parts[0];
+    parts.forEach((part) => part.dispose());
+
+    if (tufts.length > 0) {
+      const mesh = new THREE.InstancedMesh(tuftGeo, coverMat, tufts.length);
+      mesh.name = 'grass-tufts';
+      mesh.receiveShadow = true;
+      const dummy = new THREE.Object3D();
+      const colorDry = new THREE.Color(0xb49d67);
+      const colorOlive = new THREE.Color(0x708253);
+      const c = new THREE.Color();
+      for (let i = 0; i < tufts.length; i++) {
+        const t = tufts[i];
+        dummy.position.set(t.x, this.heightAt(t.x, t.z) - 0.03, t.z);
+        dummy.rotation.set(0, t.rot, 0);
+        dummy.scale.set(t.s, t.s, t.s);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        c.copy(colorOlive).lerp(colorDry, t.shade);
+        mesh.setColorAt(i, c);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      this.group.add(mesh);
+    }
+
+    const bushes: Array<{ x: number; z: number; s: number; rotY: number; shade: number }> = [];
+    for (let tries = 0; tries < 1200 && bushes.length < 72; tries++) {
+      const x = (rnd() * 2 - 1) * 96;
+      const z = (rnd() * 2 - 1) * 96;
+      const s = 0.55 + rnd() * 0.8;
+      if (this.isBlocked(x, z, s * 1.15)) continue;
+      bushes.push({ x, z, s, rotY: rnd() * Math.PI * 2, shade: rnd() });
+    }
+    if (bushes.length === 0) return;
+
+    const bushGeo = new THREE.IcosahedronGeometry(0.58, 1);
+    const bush = new THREE.InstancedMesh(bushGeo, coverMat, bushes.length);
+    bush.name = 'shrubs';
+    bush.castShadow = true;
+    bush.receiveShadow = true;
+    const dummy = new THREE.Object3D();
+    const cA = new THREE.Color(0x435b41);
+    const cB = new THREE.Color(0x77855a);
+    const c = new THREE.Color();
+    for (let i = 0; i < bushes.length; i++) {
+      const b = bushes[i];
+      dummy.position.set(b.x, this.heightAt(b.x, b.z) + b.s * 0.28, b.z);
+      dummy.rotation.set(0, b.rotY, 0);
+      dummy.scale.set(b.s * 1.15, b.s * 0.72, b.s);
+      dummy.updateMatrix();
+      bush.setMatrixAt(i, dummy.matrix);
+      c.copy(cA).lerp(cB, b.shade);
+      bush.setColorAt(i, c);
+    }
+    bush.instanceMatrix.needsUpdate = true;
+    if (bush.instanceColor) bush.instanceColor.needsUpdate = true;
+    bush.computeBoundingSphere();
+    this.group.add(bush);
   }
 
   // -------------------------------------------------------------------------
@@ -1154,6 +1403,7 @@ export class Environment {
     }
 
     this.mats.supplyMark.emissiveIntensity = 0.56 + 0.25 * Math.sin(time * 2.8);
+    if (this.radarDish) this.radarDish.rotation.y = time * 0.5;
 
     if (this.marker.visible) {
       const pulse = 1 + 0.08 * Math.sin(time * 3.4);
@@ -1208,6 +1458,17 @@ export class Environment {
       default:
         return false;
     }
+  }
+
+  /** Damages destructible props in a blast radius and returns the ones destroyed. */
+  damagePropsInRadius(center: Vector3Like, radius: number, damage: number): WorldProp[] {
+    const destroyed: WorldProp[] = [];
+    for (const prop of this.props.values()) {
+      if (prop.destroyed) continue;
+      if (Math.hypot(prop.position.x - center.x, prop.position.z - center.z) > radius) continue;
+      if (this.damageProp(prop.id, damage)) destroyed.push(prop);
+    }
+    return destroyed;
   }
 
   /** Future ballistics hook: removes a destructible prop and its collider at zero HP. */

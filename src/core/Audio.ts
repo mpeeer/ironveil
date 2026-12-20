@@ -6,6 +6,22 @@ interface FootTone {
   thump: number;
 }
 
+interface BlastTone {
+  refDistance: number;
+  rolloffFactor: number;
+  maxDistance: number;
+  attack: number;
+  decay: number;
+  release: number;
+  noiseVolume: number;
+  noiseVelocity: number;
+  boomFreq: number;
+  boomDuration: number;
+  boomVolume: number;
+  boomVelocity: number;
+  cleanupMs: number;
+}
+
 const FOOT_TONES: Record<SurfaceKind, FootTone> = {
   terrain: { frequency: 620, thump: 52 },
   concrete: { frequency: 1350, thump: 68 },
@@ -366,36 +382,106 @@ export class AudioSystem {
     this.hitSynth.triggerAttackRelease(danger ? base * 0.74 : base * 1.18, 0.06, now + 0.085, 0.16);
   }
 
-  explosion(position: Vector3Like): void {
+  /** Short, dry cannon burst for a strafing run. */
+  airCannon(): void {
     if (!this.started) return;
-    const panner = new Tone.Panner3D({
+    const now = this.shotStart(0.065);
+    this.shotNoise.triggerAttackRelease(0.065, now, 0.75);
+    this.shotSynth.triggerAttackRelease(62, 0.085, now, 0.7);
+  }
+
+  /** Shared HRTF panner routed to the master bus. */
+  private pannerAt(position: Vector3Like, refDistance: number, rolloffFactor: number, maxDistance: number): Tone.Panner3D {
+    return new Tone.Panner3D({
       panningModel: 'HRTF',
       distanceModel: 'inverse',
-      refDistance: 10,
-      rolloffFactor: 0.9,
-      maxDistance: 260,
+      refDistance,
+      rolloffFactor,
+      maxDistance,
       positionX: position.x,
       positionY: position.y,
       positionZ: position.z,
     }).connect(this.master);
+  }
 
+  /** Brown-noise blast with a low membrane thump, shared by explosions and air impacts. */
+  private blastAt(position: Vector3Like, tone: BlastTone): void {
+    if (!this.started) return;
+    const panner = this.pannerAt(position, tone.refDistance, tone.rolloffFactor, tone.maxDistance);
     const noise = new Tone.NoiseSynth({
       noise: { type: 'brown' },
-      envelope: { attack: 0.003, decay: 0.55, sustain: 0, release: 0.05 },
+      envelope: { attack: tone.attack, decay: tone.decay, sustain: 0, release: tone.release },
     }).connect(panner);
-    noise.volume.value = 2;
+    noise.volume.value = tone.noiseVolume;
     const boom = new Tone.MembraneSynth().connect(panner);
-    boom.volume.value = 0;
+    boom.volume.value = tone.boomVolume;
 
     const now = Tone.now();
-    noise.triggerAttackRelease(0.55, now, 1);
-    boom.triggerAttackRelease(34, 0.6, now, 1);
+    noise.triggerAttackRelease(tone.decay, now, tone.noiseVelocity);
+    boom.triggerAttackRelease(tone.boomFreq, tone.boomDuration, now, tone.boomVelocity);
 
     window.setTimeout(() => {
       noise.dispose();
       boom.dispose();
       panner.dispose();
-    }, 1800);
+    }, tone.cleanupMs);
+  }
+
+  /** Lightweight air-burst crack for a strafing-run impact. */
+  airImpact(position: Vector3Like): void {
+    this.blastAt(position, {
+      refDistance: 12,
+      rolloffFactor: 0.85,
+      maxDistance: 240,
+      attack: 0.002,
+      decay: 0.26,
+      release: 0.03,
+      noiseVolume: -5,
+      noiseVelocity: 0.9,
+      boomFreq: 46,
+      boomDuration: 0.3,
+      boomVolume: -5,
+      boomVelocity: 0.85,
+      cleanupMs: 1300,
+    });
+  }
+
+  /** Pink-noise whoosh as the attack jet crosses the valley. */
+  airFlyby(position: Vector3Like): void {
+    if (!this.started) return;
+    const panner = this.pannerAt(position, 16, 0.7, 300);
+    const filter = new Tone.Filter(900, 'lowpass');
+    const noise = new Tone.NoiseSynth({
+      noise: { type: 'pink' },
+      envelope: { attack: 0.3, decay: 0.85, sustain: 0, release: 0.25 },
+    }).connect(filter);
+    filter.connect(panner);
+    noise.volume.value = -6;
+    noise.triggerAttackRelease(1.0, Tone.now(), 0.9);
+
+    window.setTimeout(() => {
+      noise.dispose();
+      filter.dispose();
+      panner.dispose();
+    }, 2200);
+  }
+
+  explosion(position: Vector3Like): void {
+    this.blastAt(position, {
+      refDistance: 10,
+      rolloffFactor: 0.9,
+      maxDistance: 260,
+      attack: 0.003,
+      decay: 0.55,
+      release: 0.05,
+      noiseVolume: 2,
+      noiseVelocity: 1,
+      boomFreq: 34,
+      boomDuration: 0.6,
+      boomVolume: 0,
+      boomVelocity: 1,
+      cleanupMs: 1800,
+    });
   }
 
   /**

@@ -1,3 +1,5 @@
+import type { AirSupportStatus } from '../support/AirSupport';
+
 export interface MapContact {
   x: number;
   z: number;
@@ -45,6 +47,7 @@ export interface MapState {
   cursor: { x: number; z: number };
   /** 1 = full map, up to 3 = zoomed in on the player. */
   zoom: number;
+  airSupport: AirSupportStatus;
 }
 
 // Map bounds match the playable valley. North (-Z) is up.
@@ -121,6 +124,15 @@ export class TacticalMap {
   private readonly zoomLabel: HTMLElement;
   private readonly cursorLabel: HTMLElement;
   private readonly wpLabel: HTMLElement;
+  private readonly supportSorties: HTMLElement;
+  private readonly supportState: HTMLElement;
+  private readonly supportFill: HTMLElement;
+  private readonly supportCopy: HTMLElement;
+  private readonly casSorties: HTMLElement;
+  private readonly casState: HTMLElement;
+  private readonly intelHostiles: HTMLElement;
+  private readonly squadLabel: HTMLElement;
+  private readonly objectiveGridLabel: HTMLElement;
   private open = false;
   private readonly heightAt: (x: number, z: number) => number;
 
@@ -142,25 +154,50 @@ export class TacticalMap {
               <span>CLOCK <b id="map-time">00:00</b></span>
             </div>
           </header>
-          <div class="map-canvas-wrap">
-            <canvas id="map-canvas" width="${CANVAS_W}" height="${CANVAS_H}" aria-label="Overhead map of the valley"></canvas>
-            <div class="map-readout">
-              <span>POS <b id="map-player-pos">000 000</b></span>
-              <span>CURSOR <b id="map-cursor-grid">—</b></span>
-              <span>WP <b id="map-wp-grid">—</b></span>
-              <span>HOSTILES <b id="map-contact-count">0</b></span>
+          <div class="map-body">
+            <div class="map-canvas-wrap">
+              <canvas id="map-canvas" width="${CANVAS_W}" height="${CANVAS_H}" aria-label="Overhead map of the valley"></canvas>
+              <div class="map-readout">
+                <span>POS <b id="map-player-pos">000 000</b></span>
+                <span>CURSOR <b id="map-cursor-grid">—</b></span>
+                <span>WP <b id="map-wp-grid">—</b></span>
+                <span>HOSTILES <b id="map-contact-count">0</b></span>
+              </div>
             </div>
+            <aside class="map-side">
+              <section class="map-side-block map-support">
+                <span class="map-side-label">CLOSE AIR SUPPORT // VIPER 1</span>
+                <div class="map-support-row"><b id="map-sorties">2 SORTIES</b><span id="map-support-state">READY</span></div>
+                <div class="map-support-track"><i id="map-support-fill"></i></div>
+                <p id="map-support-copy" class="map-side-copy">Move the cursor to a hostile position and press <kbd>T</kbd> to task an A-10 gun run. Keep 22 m clear of the target.</p>
+              </section>
+              <section class="map-side-block">
+                <span class="map-side-label">FORCE STATUS</span>
+                <div class="map-stat"><span>HOSTILE CONTACTS</span><b id="map-intel-hostiles">0</b></div>
+                <div class="map-stat"><span>BRAVO SQUAD</span><b id="map-intel-squad">3 / 3</b></div>
+                <div class="map-stat"><span>ACTIVE OBJECTIVE</span><b id="map-intel-objective">—</b></div>
+              </section>
+              <section class="map-side-block map-legend-block">
+                <span class="map-side-label">MAP LEGEND</span>
+                <div class="map-legend map-legend-stack">
+                  <span><i class="lg lg-you"></i>YOU</span>
+                  <span><i class="lg lg-friend"></i>BRAVO</span>
+                  <span><i class="lg lg-hostile"></i>HOSTILE</span>
+                  <span><i class="lg lg-obj"></i>OBJECTIVE</span>
+                  <span><i class="lg lg-vehicle"></i>VEHICLE</span>
+                  <span><i class="lg lg-wp"></i>WAYPOINT</span>
+                </div>
+              </section>
+            </aside>
+          </div>
+          <div class="map-cas-strip">
+            <span class="map-cas-tag">VIPER 1 // CLOSE AIR SUPPORT</span>
+            <b id="map-cas-sorties">2 SORTIES</b>
+            <span id="map-cas-state" data-state="ready">READY</span>
+            <em><kbd>T</kbd> task at cursor · keep 22 m clear</em>
           </div>
           <footer class="map-foot">
-            <div class="map-legend">
-              <span><i class="lg lg-you"></i>YOU</span>
-              <span><i class="lg lg-friend"></i>BRAVO</span>
-              <span><i class="lg lg-hostile"></i>HOSTILE</span>
-              <span><i class="lg lg-obj"></i>OBJECTIVE</span>
-              <span><i class="lg lg-vehicle"></i>VEHICLE</span>
-              <span><i class="lg lg-wp"></i>WAYPOINT</span>
-            </div>
-            <div class="map-hint">MOVE MOUSE CURSOR · <kbd>LMB</kbd> WAYPOINT · WHEEL / <kbd>-</kbd><kbd>+</kbd> ZOOM · <kbd>TAB</kbd> CLOSE</div>
+            <div class="map-hint">MOVE MOUSE CURSOR · <kbd>LMB</kbd> WAYPOINT · <kbd>T</kbd> AIR SUPPORT · WHEEL / <kbd>-</kbd><kbd>+</kbd> ZOOM · <kbd>TAB</kbd> CLOSE</div>
           </footer>
         </div>
       </div>
@@ -179,6 +216,15 @@ export class TacticalMap {
     this.zoomLabel = node.querySelector('#map-zoom') as HTMLElement;
     this.cursorLabel = node.querySelector('#map-cursor-grid') as HTMLElement;
     this.wpLabel = node.querySelector('#map-wp-grid') as HTMLElement;
+    this.supportSorties = node.querySelector('#map-sorties') as HTMLElement;
+    this.supportState = node.querySelector('#map-support-state') as HTMLElement;
+    this.supportFill = node.querySelector('#map-support-fill') as HTMLElement;
+    this.supportCopy = node.querySelector('#map-support-copy') as HTMLElement;
+    this.casSorties = node.querySelector('#map-cas-sorties') as HTMLElement;
+    this.casState = node.querySelector('#map-cas-state') as HTMLElement;
+    this.intelHostiles = node.querySelector('#map-intel-hostiles') as HTMLElement;
+    this.squadLabel = node.querySelector('#map-intel-squad') as HTMLElement;
+    this.objectiveGridLabel = node.querySelector('#map-intel-objective') as HTMLElement;
 
     this.base = document.createElement('canvas');
     this.base.width = CANVAS_W;
@@ -434,6 +480,50 @@ export class TacticalMap {
       ctx.fillText('WAYPOINT', wx, wy - 18 * k);
     }
 
+    // Close air support attack corridor and target reticle.
+    const support = state.airSupport;
+    if (support.target) {
+      const tx = this.mapX(support.target.x);
+      const ty = this.mapY(support.target.z);
+      const corridor = 46;
+      const sx = this.mapX(support.target.x - 0.42 * corridor);
+      const sy = this.mapY(support.target.z + 0.9075 * corridor);
+      const ex = this.mapX(support.target.x + 0.42 * corridor);
+      const ey = this.mapY(support.target.z - 0.9075 * corridor);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(79, 209, 255, 0.72)';
+      ctx.lineWidth = 2 * k;
+      ctx.setLineDash([8 * k, 7 * k]);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = COLORS.cyan;
+      ctx.fillStyle = 'rgba(79, 209, 255, 0.16)';
+      ctx.lineWidth = 2.4 * k;
+      const pulse = 1 + 0.12 * Math.sin(state.elapsed * 7);
+      ctx.beginPath();
+      ctx.arc(tx, ty, 15 * k * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(tx - 22 * k, ty);
+      ctx.lineTo(tx - 8 * k, ty);
+      ctx.moveTo(tx + 8 * k, ty);
+      ctx.lineTo(tx + 22 * k, ty);
+      ctx.moveTo(tx, ty - 22 * k);
+      ctx.lineTo(tx, ty - 8 * k);
+      ctx.moveTo(tx, ty + 8 * k);
+      ctx.lineTo(tx, ty + 22 * k);
+      ctx.stroke();
+      ctx.fillStyle = COLORS.cyan;
+      ctx.font = font(13, 600, 'display');
+      ctx.textAlign = 'center';
+      ctx.fillText(support.busy ? 'VIPER 1 // GUN RUN' : 'AIR SUPPORT TARGET', tx, ty - 26 * k);
+      ctx.restore();
+    }
+
     // Places (objective, exfil, insertion).
     for (const place of state.places) {
       const x = this.mapX(place.x);
@@ -656,5 +746,48 @@ export class TacticalMap {
     if (this.cursorLabel.textContent !== cursorText) this.cursorLabel.textContent = cursorText;
     const wpText = state.waypoint ? gridRef(state.waypoint.x, state.waypoint.z) : '—';
     if (this.wpLabel.textContent !== wpText) this.wpLabel.textContent = wpText;
+
+    // Air support and force-status side panel.
+    const sortiesText = support.sortiesLeft > 0
+      ? `${support.sortiesLeft} ${support.sortiesLeft === 1 ? 'SORTIE' : 'SORTIES'}`
+      : 'NO SORTIES';
+    if (this.supportSorties.textContent !== sortiesText) this.supportSorties.textContent = sortiesText;
+    let stateText: string;
+    let stateKey: string;
+    if (support.busy) {
+      stateText = support.phase === 'strafe' ? 'STRAFING' : support.phase === 'egress' ? 'EGRESSING' : 'INBOUND';
+      stateKey = 'busy';
+    } else if (support.cooldown > 0) {
+      stateText = `READY IN ${Math.ceil(support.cooldown)}S`;
+      stateKey = 'cooldown';
+    } else if (support.sortiesLeft > 0) {
+      stateText = 'READY';
+      stateKey = 'ready';
+    } else {
+      stateText = 'WINCHESTER';
+      stateKey = 'empty';
+    }
+    if (this.supportState.textContent !== stateText) this.supportState.textContent = stateText;
+    if (this.supportState.dataset.state !== stateKey) this.supportState.dataset.state = stateKey;
+    this.supportFill.style.width = `${(clamp01(support.busy ? support.progress : support.cooldown > 0 ? 1 - support.cooldown / Math.max(support.cooldownTotal, 1) : 1) * 100).toFixed(1)}%`;
+    const copy = support.busy
+      ? 'Gun run in progress. Close the map to watch the valley.'
+      : support.sortiesLeft <= 0
+        ? 'All sorties are spent for this operation.'
+        : 'Move the cursor to a hostile position and press T to task an A-10 gun run. Keep 22 m clear of the target.';
+    if (this.supportCopy.textContent !== copy) this.supportCopy.textContent = copy;
+
+    // Compact CAS strip replaces the side panel when the map is narrow or short.
+    if (this.casSorties.textContent !== sortiesText) this.casSorties.textContent = sortiesText;
+    if (this.casState.textContent !== stateText) this.casState.textContent = stateText;
+    if (this.casState.dataset.state !== stateKey) this.casState.dataset.state = stateKey;
+
+    const squadAlive = state.squad.filter((m) => m.alive).length;
+    const squadText = `${squadAlive} / ${state.squad.length}`;
+    if (this.squadLabel.textContent !== squadText) this.squadLabel.textContent = squadText;
+    const hostileText = `${state.contacts.length}`;
+    if (this.intelHostiles.textContent !== hostileText) this.intelHostiles.textContent = hostileText;
+    const objText = state.objective ? gridRef(state.objective.x, state.objective.z) : '—';
+    if (this.objectiveGridLabel.textContent !== objText) this.objectiveGridLabel.textContent = objText;
   }
 }

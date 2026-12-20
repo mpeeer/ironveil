@@ -61,29 +61,29 @@ const LIGHT_NIGHT: LightingKey = {
 };
 
 const LIGHT_DUSK: LightingKey = {
-  top: 0x24344f,
-  horizon: 0xe39a5e,
+  top: 0x263c60,
+  horizon: 0xf09d5e,
   bottom: 0x4a4038,
-  fog: 0xc29a7a,
+  fog: 0xcc9d78,
   sun: 0xff9d55,
-  sunI: 1.55,
-  hemiI: 0.6,
-  exposure: 1.0,
-  hemiSky: 0xa8a6c2,
-  hemiGround: 0x51483e,
+  sunI: 1.65,
+  hemiI: 0.64,
+  exposure: 1.02,
+  hemiSky: 0xaaa9c6,
+  hemiGround: 0x544a3f,
 };
 
 const LIGHT_DAY: LightingKey = {
-  top: 0x2d4a61,
-  horizon: 0xdcb894,
-  bottom: 0x5f6254,
-  fog: 0xc6b195,
-  sun: 0xffd7a3,
-  sunI: 2.55,
-  hemiI: 0.95,
-  exposure: 1.04,
-  hemiSky: 0xb9ccda,
-  hemiGround: 0x595543,
+  top: 0x2c6088,
+  horizon: 0xdec7a6,
+  bottom: 0x5e6758,
+  fog: 0xc9b99e,
+  sun: 0xffdeb3,
+  sunI: 2.7,
+  hemiI: 1.0,
+  exposure: 1.05,
+  hemiSky: 0xbcd6e6,
+  hemiGround: 0x5f5a47,
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -114,6 +114,8 @@ export class Renderer {
   private readonly stars: THREE.Points;
   private readonly starMaterial: THREE.PointsMaterial;
   private readonly fog: THREE.Fog;
+  private readonly cloudMaterial: THREE.MeshBasicMaterial;
+  private readonly cloudClusters: Array<{ group: THREE.Group; speed: number }> = [];
 
   private renderScale = 1;
   private cloudiness = 0;
@@ -126,6 +128,10 @@ export class Renderer {
   private readonly cSun = new THREE.Color();
   private readonly cHemiSky = new THREE.Color();
   private readonly cHemiGround = new THREE.Color();
+  private readonly cCloud = new THREE.Color();
+  private readonly cCloudDay = new THREE.Color(0xf7eddc);
+  private readonly cCloudDusk = new THREE.Color(0xf4b085);
+  private readonly cCloudNight = new THREE.Color(0x3b4963);
   private readonly cGrey = new THREE.Color(0x969a95);
   private readonly cA = new THREE.Color();
   private readonly cB = new THREE.Color();
@@ -145,8 +151,8 @@ export class Renderer {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xc6b195);
-    this.fog = new THREE.Fog(0xc6b195, 62, 230);
+    this.scene.background = new THREE.Color(0xc9b99e);
+    this.fog = new THREE.Fog(0xc9b99e, 70, 300);
     this.scene.fog = this.fog;
 
     this.camera = new THREE.PerspectiveCamera(
@@ -168,6 +174,11 @@ export class Renderer {
     this.stars = stars.points;
     this.starMaterial = stars.material;
     this.scene.add(this.stars);
+
+    const clouds = this.buildClouds();
+    this.cloudMaterial = clouds.material;
+    this.scene.add(clouds.group);
+    this.scene.add(this.buildMountains());
 
     const lights = this.buildLights();
     this.sun = lights.sun;
@@ -193,7 +204,7 @@ export class Renderer {
       toneMapped: false,
     });
 
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 18), material);
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(500, 24, 12), material);
     mesh.name = 'sky-dome';
     mesh.frustumCulled = false;
     mesh.renderOrder = -20;
@@ -232,6 +243,78 @@ export class Renderer {
     points.frustumCulled = false;
     points.renderOrder = -19;
     return { points, material };
+  }
+
+  /**
+   * Low-poly cloud banks drift slowly across the valley. They are built from
+   * flat-shaded icosahedrons and tint with the time of day.
+   */
+  private buildClouds(): { group: THREE.Group; material: THREE.MeshBasicMaterial } {
+    const group = new THREE.Group();
+    group.name = 'cloud-banks';
+    const material = new THREE.MeshBasicMaterial({
+      color: 0xf7eddc,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      fog: false,
+      toneMapped: false,
+    });
+    const blobGeo = new THREE.IcosahedronGeometry(1, 1);
+    let seed = 90210;
+    const rand = (): number => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    for (let c = 0; c < 11; c++) {
+      const cluster = new THREE.Group();
+      const count = 3 + Math.floor(rand() * 3);
+      for (let b = 0; b < count; b++) {
+        const blob = new THREE.Mesh(blobGeo, material);
+        blob.position.set((b - (count - 1) / 2) * 7.5 + (rand() - 0.5) * 4, (rand() - 0.5) * 2.4, (rand() - 0.5) * 7);
+        blob.scale.set(7 + rand() * 6, 2.5 + rand() * 1.6, 5.5 + rand() * 4);
+        blob.rotation.set(rand() * 0.3, rand() * Math.PI, rand() * 0.2);
+        cluster.add(blob);
+      }
+      const angle = (c / 11) * Math.PI * 2 + 0.35;
+      const radius = 95 + rand() * 145;
+      cluster.position.set(Math.cos(angle) * radius, 56 + rand() * 22, Math.sin(angle) * radius);
+      group.add(cluster);
+      this.cloudClusters.push({ group: cluster, speed: 0.55 + rand() * 0.85 });
+    }
+    return { group, material };
+  }
+
+  /** Distant flat-shaded ridges close the horizon beyond the playable valley rim. */
+  private buildMountains(): THREE.Group {
+    const group = new THREE.Group();
+    group.name = 'distant-ridges';
+    const nearMat = new THREE.MeshStandardMaterial({ color: 0x5f6d67, roughness: 1, metalness: 0, flatShading: true });
+    const farMat = new THREE.MeshStandardMaterial({ color: 0x74807a, roughness: 1, metalness: 0, flatShading: true });
+    let seed = 4421;
+    const rand = (): number => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    const layers = [
+      { count: 13, rMin: 152, rMax: 176, hMin: 32, hMax: 56, mat: nearMat },
+      { count: 15, rMin: 196, rMax: 232, hMin: 46, hMax: 84, mat: farMat },
+    ];
+    for (const layer of layers) {
+      for (let i = 0; i < layer.count; i++) {
+        const angle = (i / layer.count) * Math.PI * 2 + (rand() - 0.5) * 0.26;
+        const radius = layer.rMin + rand() * (layer.rMax - layer.rMin);
+        const height = layer.hMin + rand() * (layer.hMax - layer.hMin);
+        const peak = new THREE.Mesh(new THREE.ConeGeometry(height * (0.62 + rand() * 0.22), height, 5, 1), layer.mat);
+        peak.position.set(Math.cos(angle) * radius, height * 0.5 - 12, Math.sin(angle) * radius);
+        peak.rotation.y = rand() * Math.PI;
+        peak.matrixAutoUpdate = false;
+        peak.updateMatrix();
+        group.add(peak);
+      }
+    }
+    return group;
   }
 
   private buildLights(): { sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight } {
@@ -328,8 +411,8 @@ export class Renderer {
     (uniforms.uSunColor.value as THREE.Color).copy(this.cSun);
 
     this.fog.color.copy(this.cFog);
-    this.fog.near = 62 - cloud * 34;
-    this.fog.far = 230 - cloud * 115;
+    this.fog.near = 70 - cloud * 34;
+    this.fog.far = 300 - cloud * 120;
     (this.scene.background as THREE.Color).copy(this.cFog);
 
     this.sun.intensity = (from.sunI * (1 - t) + to.sunI * t) * (1 - 0.45 * cloud);
@@ -339,9 +422,25 @@ export class Renderer {
     this.hemi.groundColor.copy(this.cHemiGround);
     this.renderer.toneMappingExposure = from.exposure * (1 - t) + to.exposure * t;
 
+    // Cloud banks warm at dusk and cool to dark blue at night.
+    const lightDay = clamp((e + 0.14) / 0.46, 0, 1);
+    const duskGlow = clamp(1 - Math.abs(e - 0.14) / 0.26, 0, 1);
+    this.cCloud.copy(this.cCloudNight).lerp(this.cCloudDay, lightDay).lerp(this.cCloudDusk, duskGlow * 0.5);
+    this.cloudMaterial.color.copy(this.cCloud);
+    this.cloudMaterial.opacity = 0.34 + 0.44 * lightDay + 0.08 * duskGlow - cloud * 0.06;
+
     // Stars fade in as the sun drops below the horizon and are hidden by cloud.
     this.starMaterial.opacity = clamp((-e - 0.02) * 3.2, 0, 1) * (1 - cloud * 0.85);
     this.stars.visible = this.starMaterial.opacity > 0.01;
+  }
+
+  /** Advances decorative cloud drift. Safe to call in every game state. */
+  update(dt: number): void {
+    if (dt <= 0) return;
+    for (const cloud of this.cloudClusters) {
+      cloud.group.position.x += cloud.speed * dt;
+      if (cloud.group.position.x > 250) cloud.group.position.x = -250;
+    }
   }
 
   /** Toggles shadows and changes the internal render resolution scale. */

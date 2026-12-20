@@ -379,24 +379,35 @@ interface SpawnDef {
   troops?: number;
 }
 
-// Patrol loop on the valley road: south in the right lane, U-turn, north in the left lane.
+// Patrol loop on the valley road north of the staging area. The convoy turns
+// around between z 1 and z 24, over 32 m from the insertion point, so a player
+// who is still organising their kit at spawn is not dragged into a fight. The
+// curved approach points keep both lanes inside the road edges.
 const ENEMY_ROAD_ROUTE: ReadonlyArray<readonly [number, number]> = Object.freeze([
-  [1.2, 8],
-  [1.2, 14],
-  [1.2, 20],
-  [1.2, 26],
-  [1.2, 32],
-  [1.2, 37],
-  [1.0, 41],
-  [-1.0, 41],
-  [-1.2, 37],
-  [-1.2, 32],
-  [-1.2, 26],
-  [-1.2, 20],
-  [-1.2, 14],
-  [-1.2, 8],
-  [-1.0, 4],
-  [1.0, 4],
+  [1.0, 20],
+  [1.0, 16],
+  [1.0, 12],
+  [1.0, 8],
+  [1.0, 5],
+  [1.4, 3.9],
+  [1.9, 2.8],
+  [1.6, 1.7],
+  [0.4, 1.1],
+  [-1.1, 1.5],
+  [-1.6, 2.6],
+  [-1.4, 3.8],
+  [-1.0, 5],
+  [-1.0, 8],
+  [-1.0, 12],
+  [-1.0, 16],
+  [-1.0, 20],
+  [-1.4, 21.1],
+  [-1.9, 22.2],
+  [-1.6, 23.3],
+  [-0.4, 23.9],
+  [1.1, 23.5],
+  [1.6, 22.4],
+  [1.4, 21.2],
 ]);
 
 const SPAWNS: readonly SpawnDef[] = Object.freeze([
@@ -408,19 +419,19 @@ const SPAWNS: readonly SpawnDef[] = Object.freeze([
   {
     id: 'e-ltv-1',
     kind: 'ltv',
-    x: 1.2,
-    z: 32,
-    yaw: 0,
+    x: 1.0,
+    z: 18,
+    yaw: Math.PI,
     enemy: true,
     route: ENEMY_ROAD_ROUTE,
-    routeOffset: 4,
+    routeOffset: 1,
   },
   {
     id: 'e-truck-1',
     kind: 'truck',
-    x: 1.2,
-    z: 26,
-    yaw: 0,
+    x: 1.0,
+    z: 10,
+    yaw: Math.PI,
     enemy: true,
     route: ENEMY_ROAD_ROUTE,
     routeOffset: 3,
@@ -1135,10 +1146,11 @@ export class VehicleSystem {
   }
 
   /** Area damage from explosions. Returns the vehicles destroyed by this blast. */
-  applyAreaDamage(center: Vector3Like, radius: number, damage: number): VehicleDamageResult[] {
+  applyAreaDamage(center: Vector3Like, radius: number, damage: number, enemyOnly = false): VehicleDamageResult[] {
     const destroyed: VehicleDamageResult[] = [];
     for (const v of this.vehicles) {
       if (v.destroyed) continue;
+      if (enemyOnly && !v.enemy) continue;
       const dist = Math.hypot(v.position.x - center.x, v.position.y + v.spec.height * 0.5 - center.y, v.position.z - center.z);
       if (dist > radius + Math.max(v.spec.length, v.spec.width) * 0.4) continue;
       const falloff = clamp(1 - dist / (radius + 2), 0.25, 1);
@@ -1190,7 +1202,10 @@ export class VehicleSystem {
       const dx = t.feet.x - v.position.x;
       const dz = t.feet.z - v.position.z;
       const dist = Math.hypot(dx, dz);
-      if (dist > 54 || dist >= visibleDist) continue;
+      // A patrolling crew has a shorter watch arc than a crew that is already
+      // fighting. This keeps the staging area safe until the player moves up.
+      const maxRange = v.aiState === 'patrol' ? 27 : 46;
+      if (dist > maxRange || dist >= visibleDist) continue;
       if (v.aiState === 'patrol') {
         const facing = (dx * Math.sin(v.yaw) + dz * Math.cos(v.yaw)) / Math.max(dist, 0.001);
         if (facing < -0.45) continue;
@@ -1240,17 +1255,21 @@ export class VehicleSystem {
       const wp = v.route[v.routeIndex % v.route.length];
       const dx = wp.x - v.position.x;
       const dz = wp.z - v.position.z;
-      if (Math.hypot(dx, dz) < 4.5) {
+      if (Math.hypot(dx, dz) < 2.0) {
         v.routeIndex = (v.routeIndex + 1) % v.route.length;
       }
       const desiredYaw = Math.atan2(dx, dz);
       let delta = desiredYaw - v.yaw;
       delta = Math.atan2(Math.sin(delta), Math.cos(delta));
-      const steer = clamp(-delta * 1.8, -1, 1);
-      // Slow down for sharp corners so the vehicle can make the U-turn on the road.
-      const sharp = Math.abs(delta) > 1.15;
-      const targetSpeed = sharp ? 2.4 : v.cruise;
-      const throttle = v.speed < targetSpeed ? (sharp ? 0.4 : 1) : 0;
+      const steer = clamp(-delta * 2.1, -1, 1);
+      // Brake for the hairpin at each end of the loop and take corners slowly so
+      // both vehicles stay on the tarmac instead of coasting wide onto the grass.
+      const absDelta = Math.abs(delta);
+      const sharp = absDelta > 0.85;
+      const targetSpeed = sharp ? 1.25 : absDelta > 0.45 ? 2.6 : v.cruise;
+      let throttle = 0;
+      if (v.speed < targetSpeed - 0.25) throttle = sharp ? 0.55 : 1;
+      else if (v.speed > targetSpeed + 0.35) throttle = -1;
       this.updateGround(v, dt, { throttle, steer, ascend: false, descend: false });
       if (v.speed > v.cruise) v.speed = v.cruise;
       if (throttle > 0.2 && Math.abs(v.speed) < 0.35) {

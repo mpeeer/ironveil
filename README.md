@@ -1,8 +1,8 @@
-# IRONVEIL — Tactical Milsim (Operation Build 0.3)
+# IRONVEIL — Tactical Milsim (Combined Arms Build 0.5)
 
-A lightweight, single-player 3D tactical military sandbox for the browser, inspired by Arma 3 and built with a stylized low-poly look. Everything in the world is generated in code: terrain, cover, structures, soldiers, vehicles and sound. There are no external 3D models or audio files.
+A lightweight, single-player 3D tactical military sandbox for the browser, inspired by Arma 3 and built with a stylized faceted low-poly look. Everything in the world is generated in code: terrain, cover, structures, soldiers, vehicles, aircraft and sound. There are no external 3D models or audio files.
 
-This build adds **drivable vehicles (including a helicopter)**, **five weapon classes and grenades**, **first/third-person cameras**, a **day/night cycle with weather**, **three selectable operations**, and **main menu / settings / controls / inventory screens**.
+This build adds **close air support (Viper 1)**, a **faceted flat-shaded low-poly art pass** (per-face terrain colours, drifting clouds, distant ridge silhouettes, 150 trees, 66 rocks, grass and shrubs), **a wider 10-soldier garrison**, **five operations**, and the combined-arms roster: **five weapon classes and grenades**, **first/third-person cameras**, **drivable vehicles (including a tank and helicopter)**, a **day/night cycle with weather**, and **main menu / settings / controls / inventory screens**.
 
 ## Run it
 
@@ -48,17 +48,20 @@ Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operati
   - M1 main battle tank with a 120 mm cannon in the gunner seat (explosive shells, slow reload).
   - UH-1V utility helicopter: `W`/`S` forward and back, `A`/`D` yaw, `Space` climb, `C` or `Ctrl` descend. Land before exiting. Hard landings and collisions damage the hull.
   - Every vehicle has health, terrain-following or flight tilt, engine or rotor audio, grayscale-on-destruction wrecks, dust trails, and markers on the tactical map.
-- **Hostile AI (6 soldiers)** and **Bravo squad (3 soldiers)** with cover, suppression of sight, radio call-outs, bursts, follow / hold / move / engage orders (the Move order now uses your map waypoint when one is set).
-- **Tactical map (`Tab` local / `M` overview):** overhead map with relief, grid references, objective route, player, squad, last-known hostiles, vehicles, waypoint, and a mouse-moved cursor. `-`/`+` or the wheel zooms. Left mouse places a waypoint at the cursor; the waypoint appears as a cyan marker in the world and on the map. The simulation pauses while the map is open.
+- **Close air support (`T`):** two Viper 1 A-10 gun runs per operation. Open the tactical map, move the cursor to a hostile, convoy or strongpoint, and press `T`. A jet makes a fixed strafing pass with cannon tracers, explosions, area damage and audio. Target range is 22–165 m, a 36 s rearm cooldown starts when the run is tasked (about 31 s between sorties), and targets within 22 m of you are rejected. When the cursor is on or beside a hostile vehicle, the run tracks it; hull damage is limited to hostile vehicles. Outside the map, `T` re-tasks the current waypoint. The map side panel shows sorties, cooldown and run status; narrow screens show a compact CAS strip instead.
+- **Hostile AI (10 soldiers)** and **Bravo squad (3 soldiers)** with cover, suppression of sight, radio call-outs, bursts, follow / hold / move / engage orders (the Move order uses your map waypoint when one is set). The road convoy (armed LTV and truck) patrols the valley road north of the staging camp. Alerted lookouts have a 46 m sight range, shorter than the distance from the garrison to the insertion point, so a firefight in the valley does not become crossfire on the staging area.
+- **Tactical map (`Tab` local / `M` overview):** overhead map with relief, grid references, objective route, player, squad, last-known hostiles, vehicles, waypoint, cursor, close-air-support tasking and a force-status side panel. `-`/`+` or the wheel zooms. Left mouse places a waypoint; `T` tasks air support at the cursor. The simulation pauses while the map is open.
 - **Inventory (`I`):** lists all five weapon slots with magazine and reserve ammo, plus grenades, medkits, health and current vehicle. Keys `1`–`5` switch weapons while it is open.
-- **Operations:** choose from three missions in **Operations** on the main menu:
+- **Operations:** choose from five missions in **Operations** on the main menu:
   1. **Valley Relay** — reach the station, start the generator, bring the relay online, exfiltrate.
-  2. **Station Assault** — reach the station, eliminate at least 4 hostiles, exfiltrate.
-  3. **Supply Denial** — reach the supply area, destroy both fuel barrels and the supply crate, exfiltrate.
+  2. **Thunder Run** — seize the road checkpoint, destroy the hostile convoy, break the K-7 garrison (7 hostiles), exfiltrate. Built to show off air support, armour and Bravo squad together.
+  3. **Station Assault** — reach the station, eliminate at least 4 hostiles, exfiltrate.
+  4. **Supply Denial** — reach the supply area, destroy both fuel barrels and the supply crate, exfiltrate.
+  5. **Convoy Strike** — reach the road bend, destroy the armed LTV and cargo truck, exfiltrate.
 - **Main menu and pause menu:** Deploy, Operations, Settings, Controls. Pause has Resume, Restart, Settings and Main Menu. Every listed button performs its action.
 - **Settings** (saved in `localStorage`): mouse sensitivity, field of view, invert Y, master volume, sun shadows on/off, render scale 0.5–1.0. Changes apply immediately.
 - **Day/night cycle and weather:** a full 24-hour day lasts 24 real minutes (`DAY_SECONDS` in `main.ts`). Sun position, sky colours, fog, light intensity and exposure blend through sunrise, day, sunset and night. Stars fade in at night. Weather cycles between clear, hazy and overcast, changing fog density and light.
-- **HUD:** objective tracker, compass, threat banner, health, stamina, medkits, grenades, squad count, weapon or turret panel with slot row, vehicle panel with speed and hull bar, vehicle enter prompt, interaction prompt, hit marker and damage flash.
+- **HUD:** objective tracker, compass, threat banner, health, stamina, medkits, grenades, squad count, weapon or turret panel with slot row, vehicle panel with speed and hull bar, vehicle enter prompt, interaction prompt, hit marker, damage flash, and a live low-poly render readout (triangles and FPS).
 - **Audio:** synthesized footsteps, gunfire, turret and cannon fire, reloads, impacts, explosions, radio cues, wind, engine and rotor loops, panned world gunfire.
 
 ## Controls
@@ -82,6 +85,7 @@ Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operati
 | `Q` | Squad orders on foot (then `1`–`4`); switch seat in a vehicle |
 | `H` | Use a medkit |
 | `Tab` / `M` | Tactical map (local zoom / overview); `-` `+` or wheel zoom |
+| `T` | Air support: on the map, strafe the cursor position; outside the map, re-task the waypoint |
 | `I` | Inventory |
 | `Esc` | Pause, settings, main menu |
 
@@ -122,9 +126,11 @@ src/
 │   └── SquadAI.ts           # Bravo behaviour for follow / hold / move / engage orders
 ├── vehicles/
 │   └── Vehicles.ts          # LTV, truck, APC, tank, helicopter: models, driving/flight, seats, turrets, damage
+├── support/
+│   └── AirSupport.ts        # Viper 1 close air support: sortie limits, attack run, jet model, events
 ├── ui/
 │   ├── HUD.ts               # HUD and menu screens: main menu, operations, settings, controls, pause, reports
-│   ├── TacticalMap.ts       # Canvas overhead map with zoom, cursor, waypoint and vehicle markers
+│   ├── TacticalMap.ts       # Canvas overhead map with zoom, cursor, waypoint, CAS target and vehicles
 │   ├── CommandMenu.ts       # Squad order panel and roster
 │   └── Inventory.ts         # Loadout overlay
 ├── types/
@@ -141,13 +147,13 @@ src/
 3. World clock and weather advance; `Renderer.setTimeOfDay()` updates sky, sun, fog and stars.
 4. On foot: `PlayerController.prepareMovement()` → `Physics.step()` → `finishMovement()` (first-person) or the third-person camera, then `WeaponSystem.update()` → shots, recoil, reload. In a vehicle: `VehicleSystem.update()` → chase camera → turret fire → dust and engine audio.
 5. Player movement and gunfire emit sound stimuli to the AI managers.
-6. AI updates and events are processed; grenades and projectiles step; impacts apply damage, explosions, vehicle destruction and ejection.
-7. Interaction → `MissionManager.update(player, dt, kills)` → objective marker, HUD snapshot → `Renderer.render()`.
+6. AI updates and events are processed; close air support steps and resolves gun-run impacts; grenades and projectiles step; impacts apply damage, explosions, vehicle destruction and ejection.
+7. Interaction → `MissionManager.update(player, dt, kills)` → objective marker, HUD snapshot → `Renderer.update(dt)` → `Renderer.render()` → low-poly render stats.
 
 ## Balance and next steps
 
 - Tuning lives in: `WEAPON_SPECS` (`combat/Weapons.ts`), `VEHICLE_SPECS` and `SPAWNS` (`vehicles/Vehicles.ts`), enemy/squad spawns and sight ranges (`ai/EnemyAI.ts`, `ai/SquadAI.ts`), and `OPERATIONS` / `DAY_SECONDS` (`main.ts`).
-- **Next ideas:** AI using vehicles, a larger island with villages and rivers, a scenario editor, baked navmesh, and refined vehicle physics.
+- **Next ideas:** AI using vehicles, a larger island with villages and rivers, a scenario editor, baked navmesh, refined vehicle physics and more close-air-support airframes (napalm, smoke, medevac).
 
 ## Design documents (open-world expansion)
 

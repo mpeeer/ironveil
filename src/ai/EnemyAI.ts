@@ -237,6 +237,11 @@ const ENEMY_SPAWNS: EnemySpawn[] = [
       [-6.4, 11.6],
     ],
   },
+  // Flank guards widen the garrison to a full-platoon target for combined arms.
+  { id: 'h-golf', name: 'GOLF', x: 18.4, z: 4.6, yaw: -0.55 },
+  { id: 'h-hotel', name: 'HOTEL', x: -18.6, z: -5.2, yaw: 0.5 },
+  { id: 'h-india', name: 'INDIA', x: 12.6, z: -24.5, yaw: -0.35 },
+  { id: 'h-juliet', name: 'JULIET', x: -12.4, z: -28.8, yaw: 0.25 },
 ];
 
 const ENEMY_PALETTE: SoldierPalette = {
@@ -743,7 +748,9 @@ export class EnemyManager {
     for (const t of targets) {
       const dist = Math.hypot(t.feet.x - e.feet.x, t.feet.z - e.feet.z);
       if (dist > 90 || dist > bestDist) continue;
-      let range = e.state === 'alerted' ? 84 : e.state === 'suspicious' ? 58 : 36;
+      // Alerted line of sight ends short of the staging area so a firefight in
+      // the valley does not turn into crossfire on a player still at spawn.
+      let range = e.state === 'alerted' ? 46 : e.state === 'suspicious' ? 44 : 36;
       if (t.id === 'player') {
         range *= stanceVisibility(t.stance);
         if (t.sprinting) range *= 1.08;
@@ -1040,7 +1047,8 @@ export class EnemyManager {
     }
 
     e.burstLeft--;
-    e.fireTimer = 0.11 + Math.random() * 0.035;
+    // Pause between bursts so a whole alerted garrison cannot chain-fire nonstop.
+    e.fireTimer = e.burstLeft > 0 ? 0.11 + Math.random() * 0.035 : 0.65 + Math.random() * 0.75;
     e.roundsLeft--;
     if (e.roundsLeft <= 0) {
       e.roundsLeft = 30;
@@ -1049,7 +1057,7 @@ export class EnemyManager {
     }
 
     const dist = Math.hypot(target.feet.x - e.feet.x, target.feet.z - e.feet.z);
-    let hitChance = 0.44 * clamp(1 - dist / 88, 0.16, 1);
+    let hitChance = 0.42 * clamp(1 - dist / 64, 0, 1);
     if (target.id === 'player') {
       if (target.stance === 'prone') hitChance *= 0.62;
       else if (target.stance === 'crouch') hitChance *= 0.82;
@@ -1058,7 +1066,7 @@ export class EnemyManager {
     }
     if (e.speedNow > 0.5) hitChance *= 0.5;
     if (e.inCover) hitChance *= 0.85;
-    hitChance = clamp(hitChance, 0.04, 0.62);
+    hitChance = clamp(hitChance, 0, 0.5);
 
     const hit = Math.random() < hitChance;
     const aim: Vector3Like = hit
@@ -1082,7 +1090,7 @@ export class EnemyManager {
         type: 'damage',
         targetId: target.id,
         team: target.team,
-        amount: 8 + Math.random() * 5,
+        amount: 6.5 + Math.random() * 4.5,
         enemyId: e.id,
       });
     }

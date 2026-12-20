@@ -112,6 +112,8 @@ export interface InputFrame {
   mapPressed: boolean;
   /** M key: opens the map in overview zoom. */
   mapFullPressed: boolean;
+  /** T key: tasks close air support at the map cursor or current waypoint. */
+  airSupportPressed: boolean;
   firePressed: boolean;
   fireHeld: boolean;
   aimHeld: boolean;

@@ -21,6 +21,7 @@ import { HealthSystem } from './combat/HealthSystem';
 import { EnemyManager, createSoldierModel, type AIWorld, type CombatTarget, type EnemyEvent, type SoldierModel, type SoldierPalette } from './ai/EnemyAI';
 import { NavMeshRuntime, PerceptionSystem } from './ai/Perception';
 import { SquadManager, type SquadEvent, type SquadOrder } from './ai/SquadAI';
+import { AirSupportSystem, type AirSupportEvent, type AirSupportRequestResult } from './support/AirSupport';
 import {
   VehicleSystem,
   type VehicleActiveState,
@@ -49,7 +50,9 @@ import {
 const WORLD_CONFIG: WorldConfig = {
   seed: 20310314,
   terrainSize: 240,
-  terrainSegments: 120,
+  // A 2.5 m faceted grid keeps the valley read as low-poly and cuts terrain
+  // triangles by a third compared with the original 120 x 120 mesh.
+  terrainSegments: 96,
 };
 
 type MoveKey = Stance | 'sprint';
@@ -103,7 +106,7 @@ const WEATHER_LABELS: Array<{ value: number; label: string }> = [
   { value: 0.8, label: 'OVERCAST' },
 ];
 
-type OperationId = 'valley-relay' | 'station-assault' | 'supply-denial' | 'convoy-strike';
+type OperationId = 'valley-relay' | 'thunder-run' | 'station-assault' | 'supply-denial' | 'convoy-strike';
 
 interface OperationMeta {
   id: OperationId;
@@ -125,12 +128,28 @@ const OPERATIONS: readonly OperationMeta[] = Object.freeze([
     primary: 'Restore the relay',
     exfil: 'West ridge pickup',
     deployLabel: 'VALLEY RELAY',
-    note: 'Operation build 0.4. A hostile motorized patrol now runs the valley road: an armed LTV and a truck carrying infantry. Use cover. Sprint only when you must.',
+    note: 'A hostile motorized patrol runs the valley road: an armed LTV and a truck carrying infantry. Use cover. Sprint only when you must. Open the map and press T to call a Viper 1 gun run if a fight stalls.',
     completeCopy: 'Relay restored. You are clear of the station and on the way out of the valley.',
     objectives: [
       'Advance to the relay station K-7',
       'Start the station generator',
       'Bring the relay online at the terminal',
+      'Exfiltrate to the west ridge pickup',
+    ],
+  },
+  {
+    id: 'thunder-run',
+    title: 'THUNDER RUN',
+    summary: 'Lead a full combined-arms push: task air support, break the convoy and clear the K-7 garrison.',
+    primary: 'Break the valley defense',
+    exfil: 'West ridge pickup',
+    deployLabel: 'THUNDER RUN',
+    note: 'Combined-arms assault. Open the tactical map (Tab), move the cursor onto the hostile convoy and press T to task one of two Viper 1 gun runs. Armour, Bravo squad and the helicopter are available. Break the convoy, kill at least seven hostiles and exfiltrate west.',
+    completeCopy: 'The valley defense is broken. Viper 1 is off station and you are clear of K-7.',
+    objectives: [
+      'Seize the road checkpoint',
+      'Destroy the hostile convoy',
+      'Break the K-7 garrison',
       'Exfiltrate to the west ridge pickup',
     ],
   },
@@ -587,6 +606,40 @@ function buildMission(environment: Environment, operation: OperationId): Mission
     radius: 4.6,
   };
 
+  if (operation === 'thunder-run') {
+    return {
+      id: 'operation-thunder-run',
+      title: 'OPERATION // THUNDER RUN',
+      objectives: [
+        {
+          id: 'reach-checkpoint',
+          title: 'Seize the road checkpoint',
+          detail: 'Push north to the road bend south of the convoy. Open the map and press T to task a Viper 1 gun run before closing in.',
+          kind: 'move',
+          target: { x: 2, y: environment.heightAt(2, 35) + 1.2, z: 35 },
+          radius: 10.5,
+        },
+        {
+          id: 'destroy-convoy',
+          title: 'Destroy the hostile convoy',
+          detail: 'Destroy the armed LTV and the cargo truck. A Viper 1 gun run or the M1 tank makes short work of armour.',
+          kind: 'destroy',
+          target: { x: 0, y: environment.heightAt(0, 10) + 1.2, z: 10 },
+          targetVehicles: ['e-ltv-1', 'e-truck-1'],
+        },
+        {
+          id: 'break-garrison',
+          title: 'Break the K-7 garrison',
+          detail: 'Eliminate at least seven hostiles in the valley. Use cover, Bravo squad and close air support.',
+          kind: 'eliminate',
+          target: stationTarget,
+          count: 7,
+        },
+        exfil,
+      ],
+    };
+  }
+
   if (operation === 'station-assault') {
     return {
       id: 'operation-station-assault',
@@ -708,6 +761,21 @@ export interface DebugState {
  *   driving → Physics.step → camera → weapons / turret fire → noise → AI →
  *   Ballistics.step (impacts) → Interaction → MissionManager → HUD → Renderer.
  */
+interface BlastOptions {
+  radius: number;
+  damage: number;
+  /** Fraction of the blast felt by the player. */
+  playerFactor: number;
+  /** Fraction of the blast felt by Bravo squad. */
+  squadFactor: number;
+  vehicleRadius?: number;
+  vehicleDamage?: number;
+  /** Limit hull damage to hostile vehicles (close air support). */
+  enemyVehiclesOnly?: boolean;
+  /** When set, also destroys props in radius and chains barrel explosions. */
+  propDamage?: number;
+}
+
 class Game {
   private state: GameState = 'menu';
   private lastTime = 0;
@@ -743,6 +811,10 @@ class Game {
   private weatherTarget = 0;
   private weatherTimer = 100;
 
+  // Rolling render stats for the low-poly performance readout.
+  private perfFrames = 0;
+  private perfTime = 0;
+
   private currentOperation: OperationId = 'valley-relay';
 
   private constructor(
@@ -763,6 +835,7 @@ class Game {
     private readonly tacticalMap: TacticalMap,
     private readonly commandMenu: CommandMenu,
     private readonly vehicles: VehicleSystem,
+    private readonly airSupport: AirSupportSystem,
     private readonly inventory: InventoryPanel,
     private readonly playerAvatar: SoldierModel,
     private readonly settings: PlayerSettings,
@@ -792,6 +865,20 @@ class Game {
     const heightAt = (x: number, z: number): number => environment.heightAt(x, z);
 
     const vehicles = new VehicleSystem(renderer.scene, physics, environment);
+    // Viper 1 tracks a moving hostile vehicle if the tasked point is close to one.
+    const airSupport = new AirSupportSystem(renderer.scene, heightAt, (targetPoint) => {
+      let best: { x: number; z: number } | null = null;
+      let bestDist = 11.5;
+      for (const v of vehicles.getEnemyStates()) {
+        if (v.destroyed) continue;
+        const d = Math.hypot(v.x - targetPoint.x, v.z - targetPoint.z);
+        if (d < bestDist) {
+          bestDist = d;
+          best = { x: v.x, z: v.z };
+        }
+      }
+      return best;
+    });
 
     const audio = new AudioSystem();
     audio.setVolume(settings.masterVolume);
@@ -874,6 +961,7 @@ class Game {
       tacticalMap,
       commandMenu,
       vehicles,
+      airSupport,
       inventory,
       playerAvatar,
       settings,
@@ -978,6 +1066,7 @@ class Game {
       activeGrenades: this.ballistics.activeGrenades,
       vehicles: this.vehicles.getViews(),
       enemyVehicles: this.vehicles.getEnemyStates(),
+      airSupport: this.airSupport.getStatus(),
       vehicle: this.vehicles.getActiveState(),
       vehicleHud: this.vehicles.getActiveHud(),
       vehicleWeapon: this.vehicles.getActiveWeaponState(),
@@ -1035,6 +1124,7 @@ class Game {
   /** Restores the world, combat state, vehicles and AI to the start of the operation. */
   private resetWorld(): void {
     this.vehicles.reset();
+    this.airSupport.reset();
     this.environment.reset();
     this.mission.load(buildMission(this.environment, this.currentOperation));
     this.ballistics.clear();
@@ -1509,26 +1599,111 @@ class Game {
     this.handleSnapshot(this.mission.getSnapshot());
   }
 
-  /** Area blast shared by barrels, grenades and tank shells. */
+  // -------------------------------------------------------------------------
+  // Close air support
+  // -------------------------------------------------------------------------
+
+  private requestAirSupport(x: number, z: number): void {
+    const target = { x, y: this.environment.heightAt(x, z), z };
+    const result = this.airSupport.request(target, this.player.feet);
+    if (!result.ok) {
+      this.audio.dryFire();
+      this.hud.toast(this.airSupportFailure(result), 'warn');
+      return;
+    }
+    this.audio.radioBeep(false);
+    if (this.mapOpen) this.closeMap();
+    this.hud.toast(`VIPER 1 // GUN RUN TASKED ON GRID ${gridReference(target)} // CLEAR 22 M`, 'info');
+  }
+
+  private airSupportFailure(result: AirSupportRequestResult): string {
+    if (result.ok) return '';
+    switch (result.reason) {
+      case 'busy':
+        return 'VIPER 1 // GUN RUN ALREADY IN PROGRESS';
+      case 'empty':
+        return 'VIPER 1 // WINCHESTER, NO SORTIES LEFT';
+      case 'cooldown':
+        return `VIPER 1 // REARMING, READY IN ${Math.ceil(this.airSupport.getStatus().cooldown)}S`;
+      case 'too-close':
+        return 'AIR SUPPORT // TARGET TOO CLOSE, KEEP 22 M CLEAR';
+      case 'too-far':
+        return 'AIR SUPPORT // TARGET OUT OF RANGE';
+    }
+  }
+
+  private processAirSupportEvents(events: AirSupportEvent[]): void {
+    for (const event of events) {
+      switch (event.type) {
+        case 'inbound':
+          this.audio.radioBeep(true);
+          this.audio.airFlyby(event.target);
+          this.hud.toast('VIPER 1 // INBOUND, GUN RUN', 'warn');
+          break;
+        case 'round':
+          this.ballistics.spawnTracer(event.from, event.to, 0xffd27a, 0.13);
+          this.audio.airCannon();
+          break;
+        case 'impact':
+          this.resolveAirStrikeImpact(event.position);
+          if (this.state !== 'playing') return;
+          break;
+        case 'complete':
+          this.audio.radioBeep(false);
+          this.hud.toast('VIPER 1 // EGRESSING, GUN RUN COMPLETE', 'info');
+          break;
+      }
+    }
+  }
+
+  private resolveAirStrikeImpact(position: Vector3Like): void {
+    if (this.state !== 'playing') return;
+    this.audio.airImpact(position);
+    this.ballistics.spawnExplosion(position);
+    // Gun runs hit infantry and props like a heavy blast, but hulls take a wider,
+    // heavier hit that is limited to hostile vehicles.
+    this.applyBlast(position, {
+      radius: 8.5,
+      damage: 68,
+      playerFactor: 0.65,
+      squadFactor: 0.45,
+      vehicleRadius: 11.5,
+      vehicleDamage: 68 * 1.7,
+      enemyVehiclesOnly: true,
+      propDamage: 70,
+    });
+  }
+
+  /** Area blast shared by barrels, grenades, tank shells and air support. */
   private resolveExplosion(center: Vector3Like, radius: number, damage: number): void {
     if (this.state !== 'playing') return;
     this.audio.explosion(center);
     this.ballistics.spawnExplosion(center);
+    this.applyBlast(center, { radius, damage, playerFactor: 0.7, squadFactor: 1 });
+  }
 
+  /** Applies one area blast to the player, AI, vehicles, and optionally props. */
+  private applyBlast(center: Vector3Like, opts: BlastOptions): void {
+    const { radius, damage, playerFactor, squadFactor } = opts;
     const from = { x: center.x, y: center.y + 0.5, z: center.z };
     const pd = Math.hypot(this.player.feet.x - center.x, this.player.feet.y + 0.9 - center.y, this.player.feet.z - center.z);
     if (pd <= radius) {
       const to = { x: this.player.feet.x, y: this.player.feet.y + 0.9, z: this.player.feet.z };
       if (this.physics.hasLineOfSight(from, to)) {
-        this.applyPlayerDamage(damage * (0.2 + 0.8 * (1 - pd / radius)) * 0.7);
+        this.applyPlayerDamage(damage * (0.2 + 0.8 * (1 - pd / radius)) * playerFactor);
       }
     }
     if (this.state !== 'playing') return;
 
     this.enemies.applyAreaDamage(center, radius, damage, true);
-    this.squad.applyAreaDamage(center, radius, damage);
+    this.squad.applyAreaDamage(center, radius, damage * squadFactor);
 
-    const wrecked = this.vehicles.applyAreaDamage(center, radius, damage);
+    const wrecked = this.vehicles.applyAreaDamage(
+      center,
+      opts.vehicleRadius ?? radius,
+      opts.vehicleDamage ?? damage,
+      opts.enemyVehiclesOnly ?? false,
+    );
     for (const w of wrecked) {
       this.audio.explosion(w.position);
       this.ballistics.spawnExplosion(w.position);
@@ -1538,7 +1713,21 @@ class Game {
     if (eject) {
       this.ejectPlayer(eject);
       this.health.damage(20);
-      if (this.health.current <= 0) this.killPlayer();
+      if (this.health.current <= 0) {
+        this.killPlayer();
+        return;
+      }
+    }
+
+    if (opts.propDamage === undefined) return;
+    const destroyedProps = this.environment.damagePropsInRadius(center, radius, opts.propDamage);
+    for (const prop of destroyedProps) {
+      this.ballistics.spawnExplosion(prop.position);
+      if (prop.kind === 'barrel') {
+        this.hud.toast('BARREL DETONATED', 'warn');
+        this.resolveExplosion(prop.position, 4.6, 95);
+        if (this.state !== 'playing') return;
+      }
     }
   }
 
@@ -1732,6 +1921,7 @@ class Game {
       })),
       cursor: { ...this.mapCursor },
       zoom: this.mapZoom,
+      airSupport: this.airSupport.getStatus(),
     };
   }
 
@@ -1919,6 +2109,7 @@ class Game {
     const dt = clamp((now - this.lastTime) / 1000, 0.0001, 0.05);
     this.lastTime = now;
     this.visualTime += dt;
+    this.renderer.update(dt);
 
     switch (this.state) {
       case 'menu': {
@@ -1941,6 +2132,15 @@ class Game {
     }
 
     this.renderer.render();
+
+    this.perfFrames++;
+    this.perfTime += dt;
+    if (this.perfTime >= 0.5) {
+      const info = this.renderer.renderer.info.render;
+      this.hud.setPerf(this.perfFrames / this.perfTime, info.triangles, info.calls);
+      this.perfFrames = 0;
+      this.perfTime = 0;
+    }
   };
 
   private playFrame(dt: number): void {
@@ -1958,6 +2158,7 @@ class Game {
     // moves the map cursor and LMB places a waypoint.
     if (this.mapOpen) {
       this.updateMapInput(inputFrame);
+      if (inputFrame.airSupportPressed) this.requestAirSupport(this.mapCursor.x, this.mapCursor.z);
       this.tacticalMap.draw(this.buildMapState());
       return;
     }
@@ -1979,6 +2180,13 @@ class Game {
       }
       this.inventory.update(this.buildInventoryState());
       return;
+    }
+
+    // Outside the map, T re-tasks the last waypoint if one exists. It is handled
+    // after the inventory pause check so a paused inventory cannot task sorties.
+    if (inputFrame.airSupportPressed) {
+      if (this.waypoint) this.requestAirSupport(this.waypoint.x, this.waypoint.z);
+      else this.hud.toast('AIR SUPPORT // OPEN MAP [TAB], MOVE CURSOR TO TARGET, PRESS T', 'info');
     }
 
     // --- world clock and weather --------------------------------------------
@@ -2082,6 +2290,10 @@ class Game {
     );
     this.processEnemyEvents(this.enemies.drainEvents());
     this.processSquadEvents(this.squad.drainEvents());
+    if (this.state !== 'playing') return;
+
+    // --- close air support ---------------------------------------------------
+    this.processAirSupportEvents(this.airSupport.update(dt));
     if (this.state !== 'playing') return;
 
     // --- projectiles and impacts ---------------------------------------------

@@ -87,6 +87,7 @@ const TEMPLATE = /* html */ `
       <div class="hud-timer" aria-label="Mission clock">
         <span>MISSION CLOCK</span>
         <b id="hud-timer">00:00</b>
+        <div id="hud-perf" class="hud-perf" aria-label="Render performance">LOW-POLY // — TRIS · — FPS</div>
       </div>
     </div>
 
@@ -157,7 +158,7 @@ const TEMPLATE = /* html */ `
           <div class="weapon-reload"><i id="hud-reload-fill"></i></div>
           <div id="hud-weapon-slots" class="weapon-slots"></div>
         </div>
-        <div class="hud-controls">LMB FIRE · RMB AIM · R RELOAD · B MODE · 1–5 WEAPONS · G FRAG · V VIEW<br />F VEHICLE · H MEDKIT · Q ORDERS/SEAT · TAB MAP · I INVENTORY · ESC PAUSE</div>
+        <div class="hud-controls">LMB FIRE · RMB AIM · R RELOAD · B MODE · 1–5 WEAPONS · G FRAG · V VIEW<br />F VEHICLE · H MEDKIT · Q ORDERS/SEAT · TAB MAP · T AIR SUPPORT · I INVENTORY · ESC PAUSE</div>
       </section>
     </div>
 
@@ -166,16 +167,17 @@ const TEMPLATE = /* html */ `
 
   <section id="screen-start" class="screen screen-start">
     <div class="start-inner">
-      <div class="kicker">TASK FORCE 7 // OPERATION BUILD 0.3</div>
+      <div class="kicker">TASK FORCE 7 // COMBINED ARMS BUILD 0.5</div>
       <h1 class="title">IRON<span>VEIL</span></h1>
-      <p class="lede">A low-poly tactical military sandbox in the browser. Fight through Duskwatch Valley with your squad, drive trucks, armour and a helicopter, and complete the operation.</p>
+      <p class="lede">A faceted low-poly tactical sandbox in the browser. Fight through Duskwatch Valley with Bravo squad, armour, helicopters and Viper 1 close air support.</p>
 
-      <div class="stack" aria-label="Technology stack">
+      <div class="stack" aria-label="Features">
         <span class="chip">Three.js <em>render</em></span>
         <span class="chip">Rapier 3D <em>physics</em></span>
         <span class="chip">Tone.js <em>audio</em></span>
-        <span class="chip">Day / night cycle</span>
-        <span class="chip">Vehicles</span>
+        <span class="chip">5 operations</span>
+        <span class="chip">5 vehicles</span>
+        <span class="chip">Viper 1 <em>CAS</em></span>
       </div>
 
       <div class="start-controls" aria-label="Controls">
@@ -194,6 +196,7 @@ const TEMPLATE = /* html */ `
         <div><kbd>Q</kbd><span>Orders / switch seat</span></div>
         <div><kbd>H</kbd><span>Medkit</span></div>
         <div><kbd>Tab</kbd><kbd>M</kbd><span>Tactical map</span></div>
+        <div><kbd>T</kbd><span>Air support</span></div>
         <div><kbd>I</kbd><span>Inventory</span></div>
         <div><kbd>Esc</kbd><span>Pause</span></div>
       </div>
@@ -215,12 +218,12 @@ const TEMPLATE = /* html */ `
         <div><span>OPERATION</span><b id="aside-title">Valley Relay</b></div>
         <div><span>PRIMARY</span><b id="aside-primary">Restore the relay</b></div>
         <div><span>EXFIL</span><b id="aside-exfil">West ridge pickup</b></div>
-        <div><span>HOSTILES</span><b>Infantry patrols</b></div>
+        <div><span>HOSTILES</span><b>Garrison + convoy</b></div>
       </div>
-      <p id="aside-note" class="aside-note">Operation build 0.3. Ballistic weapons, five weapon classes, grenades, hostile cover AI, a friendly Bravo squad, drivable vehicles and helicopter, day/night cycle, weather and the tactical map are live. Use cover. Sprint only when you must.</p>
+      <p id="aside-note" class="aside-note">Combined-arms build 0.5. Faceted low-poly terrain, five operations, a wider K-7 garrison, drivable armour and helicopter, Bravo squad and two Viper 1 air support sorties. Open the map, move the cursor to a hostile and press T.</p>
     </aside>
 
-    <footer class="start-footer"><span>IRONVEIL // TF-7</span><span>OPERATION 0.3 // TYPESCRIPT</span></footer>
+    <footer class="start-footer"><span>IRONVEIL // TF-7</span><span>COMBINED ARMS 0.5 // TYPESCRIPT</span></footer>
   </section>
 
   <section id="screen-pause" class="screen screen-modal hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
@@ -331,6 +334,7 @@ const TEMPLATE = /* html */ `
         <div><span class="keys"><kbd>Q</kbd></span><span>Squad orders on foot (then 1–4). In a vehicle: switch seat.</span></div>
         <div><span class="keys"><kbd>H</kbd></span><span>Use a medkit.</span></div>
         <div><span class="keys"><kbd>Tab</kbd><kbd>M</kbd><kbd>-</kbd><kbd>+</kbd></span><span>Tactical map (Tab: local zoom, M: overview). Minus / plus or the mouse wheel zooms.</span></div>
+        <div><span class="keys"><kbd>T</kbd></span><span>Call a Viper 1 gun run: on the map, move the cursor to a hostile and press T. Outside the map, T re-tasks the current waypoint. Two sorties per operation; keep 22 m clear.</span></div>
         <div><span class="keys"><kbd>I</kbd></span><span>Inventory: weapons, ammunition, medical supplies, grenades.</span></div>
         <div><span class="keys"><kbd>Esc</kbd></span><span>Pause menu (resume, restart, settings, main menu).</span></div>
       </div>
@@ -372,6 +376,7 @@ export class HUD {
     objectiveDetail: HTMLElement;
     objectiveDistance: HTMLElement;
     timer: HTMLElement;
+    perf: HTMLElement;
     heading: HTMLElement;
     cardinal: HTMLElement;
     threat: HTMLElement;
@@ -456,6 +461,7 @@ export class HUD {
       objectiveDetail: el<HTMLElement>('hud-objective-detail'),
       objectiveDistance: el<HTMLElement>('hud-objective-distance'),
       timer: el<HTMLElement>('hud-timer'),
+      perf: el<HTMLElement>('hud-perf'),
       heading: el<HTMLElement>('hud-heading'),
       cardinal: el<HTMLElement>('hud-cardinal'),
       threat: el<HTMLElement>('hud-threat'),
@@ -860,6 +866,14 @@ export class HUD {
     const progress = clamp(prompt.progress, 0, 1);
     this.dom.promptFill.style.width = `${(progress * 100).toFixed(1)}%`;
     this.dom.prompt.classList.toggle('is-active', progress > 0.01);
+  }
+
+  /** Rolling low-poly render stats: frame rate, triangles and draw calls. */
+  setPerf(fps: number, triangles: number, calls: number): void {
+    const tris = triangles >= 1000 ? `${(triangles / 1000).toFixed(1)}K` : String(triangles);
+    const text = `LOW-POLY // ${tris} TRIS · ${Math.round(fps)} FPS`;
+    if (this.dom.perf.textContent !== text) this.dom.perf.textContent = text;
+    this.dom.perf.title = `${triangles.toLocaleString()} triangles · ${calls} draw calls · ${Math.round(fps)} fps`;
   }
 
   toast(message: string, tone: 'info' | 'success' | 'warn' = 'info'): void {
