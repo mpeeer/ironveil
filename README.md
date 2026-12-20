@@ -25,6 +25,14 @@ npm run typecheck
 npm run build
 ```
 
+Deploy to GitHub Pages (builds `main` and pushes the site to `gh-pages`):
+
+```bash
+bash scripts/deploy-pages.sh
+```
+
+The `gh-pages` branch is branched from `main`, so every deploy follows the `main` history.
+
 Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operation immediately, and exposes the game instance as `window.__IRONVEIL__`.
 
 ## What is playable now
