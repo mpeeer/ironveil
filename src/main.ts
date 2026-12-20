@@ -2502,7 +2502,7 @@ function showFatalError(error: unknown): void {
   const box = document.createElement('pre');
   box.className = 'fatal-error';
   const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
-  box.textContent = `IRONVEIL failed to start. WebGL 2 is required.\n\n${detail}`;
+  box.textContent = `IRONVEIL failed to start. WebGL 2 and access to the game files are required.\n\n${detail}`;
   app.appendChild(box);
 }
 

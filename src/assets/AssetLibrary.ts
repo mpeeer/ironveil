@@ -270,10 +270,32 @@ function normalizeProp(root: THREE.Group): THREE.Group {
   return wrapper;
 }
 
+/**
+ * Retries a network task a few times with a short delay. A static host can answer
+ * one request of the startup burst with a transient error such as 503, and a
+ * single retry keeps the game starting.
+ */
+async function withRetry<T>(task: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      return await task();
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** attempt));
+      }
+    }
+  }
+  throw lastError;
+}
+
 async function fetchJson<T>(path: string): Promise<T> {
-  const res = await fetch(baseUrl(path));
-  if (!res.ok) throw new Error(`Asset request failed (${res.status}): ${path}`);
-  return (await res.json()) as T;
+  return withRetry(async () => {
+    const res = await fetch(baseUrl(path));
+    if (!res.ok) throw new Error(`Asset request failed (${res.status}): ${path}`);
+    return (await res.json()) as T;
+  });
 }
 
 /** Loads the baked mesh JSON and squad-kit GLB props once before the world is built. */
@@ -284,7 +306,7 @@ export async function loadAssetLibrary(): Promise<void> {
     fetchJson<Record<GunAssetKey, BakedMeshData>>('assets/models/guns.json'),
     fetchJson<Record<string, BakedMeshData>>('assets/models/flora.json'),
     ...PROP_FILES.map(async (name) => {
-      const gltf = await loader.loadAsync(baseUrl(`assets/models/squad/${name}.glb`));
+      const gltf = await withRetry(() => loader.loadAsync(baseUrl(`assets/models/squad/${name}.glb`)));
       recolorProps(gltf.scene);
       return [name, normalizeProp(gltf.scene)] as const;
     }),
