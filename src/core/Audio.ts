@@ -43,6 +43,8 @@ function clamp(value: number, min: number, max: number): number {
  * Browsers require a user gesture, so init() is called from Deploy / Resume clicks.
  * The graph is intentionally small: wind bed, footsteps, UI blips, and 3D panned cues.
  */
+export type ShotKind = 'rifle' | 'smg' | 'lmg' | 'sniper' | 'pistol';
+
 export class AudioSystem {
   private started = false;
   private starting = false;
@@ -291,18 +293,39 @@ export class AudioSystem {
   // Combat sounds
   // -------------------------------------------------------------------------
 
+  /** Voice profile per weapon so every gun has its own report. */
+  private static shotProfile(kind: ShotKind): { decay: number; pitch: number; power: number; interval: number } {
+    switch (kind) {
+      case 'smg':
+        return { decay: 0.06, pitch: 86, power: 0.8, interval: 0.085 };
+      case 'lmg':
+        return { decay: 0.125, pitch: 56, power: 1.12, interval: 0.12 };
+      case 'sniper':
+        return { decay: 0.24, pitch: 44, power: 1.25, interval: 0.34 };
+      case 'pistol':
+        return { decay: 0.06, pitch: 106, power: 0.72, interval: 0.085 };
+      default:
+        return { decay: 0.09, pitch: 70, power: 1, interval: 0.105 };
+    }
+  }
+
   /** First-person gunshot: close, dry and loud. */
-  playerShot(kind: 'rifle' | 'pistol' = 'rifle'): void {
+  playerShot(kind: ShotKind = 'rifle'): void {
     if (!this.started) return;
-    const now = this.shotStart(0.11);
-    const power = kind === 'rifle' ? 1 : 0.72;
-    this.shotNoise.triggerAttackRelease(kind === 'rifle' ? 0.09 : 0.06, now, power);
-    this.shotSynth.triggerAttackRelease(kind === 'rifle' ? 70 : 96, 0.11, now, power);
+    const p = AudioSystem.shotProfile(kind);
+    const now = this.shotStart(p.interval);
+    this.shotNoise.triggerAttackRelease(p.decay, now, p.power);
+    this.shotSynth.triggerAttackRelease(p.pitch, p.decay * 1.2, now, p.power);
+    if (kind === 'sniper' || kind === 'lmg') {
+      // Heavy guns get a low rolling tail.
+      this.shotSynth.triggerAttackRelease(p.pitch * 0.62, p.decay * 1.9, now + 0.05, p.power * 0.7);
+    }
   }
 
   /** Gunfire from another soldier, attenuated and panned in 3D. */
-  worldShot(position: Vector3Like, kind: 'rifle' | 'pistol' = 'rifle'): void {
+  worldShot(position: Vector3Like, kind: ShotKind = 'rifle'): void {
     if (!this.started) return;
+    const p = AudioSystem.shotProfile(kind);
     const panner = new Tone.Panner3D({
       panningModel: 'HRTF',
       distanceModel: 'inverse',
@@ -316,15 +339,15 @@ export class AudioSystem {
 
     const noise = new Tone.NoiseSynth({
       noise: { type: 'white' },
-      envelope: { attack: 0.001, decay: kind === 'rifle' ? 0.1 : 0.07, sustain: 0, release: 0.01 },
+      envelope: { attack: 0.001, decay: Math.min(0.2, p.decay * 1.1), sustain: 0, release: 0.01 },
     }).connect(panner);
     noise.volume.value = -4;
     const thump = new Tone.MembraneSynth().connect(panner);
     thump.volume.value = -6;
 
     const now = Tone.now();
-    noise.triggerAttackRelease(kind === 'rifle' ? 0.09 : 0.06, now, 1);
-    thump.triggerAttackRelease(kind === 'rifle' ? 62 : 88, 0.12, now, 1);
+    noise.triggerAttackRelease(Math.min(0.16, p.decay), now, 1);
+    thump.triggerAttackRelease(p.pitch * 0.88, Math.min(0.2, p.decay * 1.35), now, 1);
 
     window.setTimeout(() => {
       noise.dispose();
@@ -364,6 +387,34 @@ export class AudioSystem {
     const now = this.uiStart(0.14);
     this.uiSynth.triggerAttackRelease(430, 0.035, now, 0.24);
     this.uiSynth.triggerAttackRelease(570, 0.045, now + 0.07, 0.26);
+  }
+
+  /** Staged reload foley: magazine release, magazine seat, bolt or slide rack. */
+  reloadCue(cue: 'mag-out' | 'mag-in' | 'bolt'): void {
+    if (!this.started) return;
+    if (cue === 'mag-out') {
+      const now = this.uiStart(0.16);
+      this.uiSynth.triggerAttackRelease(190, 0.03, now, 0.22);
+      this.uiSynth.triggerAttackRelease(140, 0.05, now + 0.06, 0.18);
+    } else if (cue === 'mag-in') {
+      const now = this.uiStart(0.14);
+      this.uiSynth.triggerAttackRelease(230, 0.03, now, 0.26);
+      this.uiSynth.triggerAttackRelease(340, 0.04, now + 0.05, 0.24);
+      this.hitSynth.triggerAttackRelease(980, 0.02, this.hitStart(0.03), 0.12);
+    } else {
+      const now = this.uiStart(0.18);
+      this.uiSynth.triggerAttackRelease(300, 0.03, now, 0.26);
+      this.uiSynth.triggerAttackRelease(520, 0.035, now + 0.055, 0.24);
+      this.hitSynth.triggerAttackRelease(1420, 0.025, this.hitStart(0.03), 0.14);
+    }
+  }
+
+  /** Rising two-tone ping when the player finishes an enemy. */
+  killConfirm(): void {
+    if (!this.started) return;
+    const now = this.hitStart(0.16);
+    this.hitSynth.triggerAttackRelease(1320, 0.04, now, 0.34);
+    this.hitSynth.triggerAttackRelease(1980, 0.07, now + 0.065, 0.36);
   }
 
   medkit(): void {

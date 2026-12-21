@@ -1,8 +1,8 @@
-# IRONVEIL — Tactical Milsim (Tactical Rework Build 0.6)
+# IRONVEIL — Tactical Milsim (UI and Weapon Rework Build 0.7)
 
 A lightweight, single-player 3D tactical military sandbox for the browser, inspired by Arma 3 and built with a stylized faceted low-poly look. Terrain, structures, cover, vehicles, aircraft and sound are generated in code; weapons, trees, rocks, ground cover and field props come from CC0 low-poly asset packs (see **Assets and credits**).
 
-This build is a **tactical rework**: **zero-HUD play** (just the weapon viewmodel, a damage vignette and a sniper optic), **CC0 asset weapons, flora and props** for a rebuilt dusk valley, and **fireteam AI** that fights with **bounding overwatch, flanking bounds and base-of-fire suppression**. It keeps the combined-arms roster from build 0.5: close air support (Viper 1), five weapon classes and grenades, first/third-person cameras, drivable vehicles (including a tank and helicopter), a day/night cycle with weather, five operations, and main menu / settings / controls / inventory screens.
+This build is a **UI and weapon rework**: all screens, overlays and the in-play HUD now run in **React 19 + Tailwind CSS v4 + shadcn/ui** with a dusk-tactical style, and the **weapon system** has new procedural first-person models, distinct handling per weapon, staged reloads, ejected casings, muzzle smoke and new per-weapon audio. The tactical rework underneath stays: CC0 flora and props for a dusk valley, and **fireteam AI** that fights with **bounding overwatch, flanking bounds and base-of-fire suppression**. The combined-arms roster is unchanged: close air support (Viper 1), five weapon classes and grenades, first/third-person cameras, drivable vehicles (including a tank and helicopter), a day/night cycle with weather, and five operations.
 
 ## Run it
 
@@ -38,7 +38,14 @@ Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operati
 ## What is playable now
 
 - **Island valley and station:** procedural low-poly terrain reworked for a late-afternoon dusk, relay station K-7, helipad, containers and cover, guard towers with searchlights wired to the generator, camouflage nets over the supply point and briefing table, broken dry-stone field walls, farm strips with wheat, telegraph poles with wires, road shoulder and tyre ruts, checkpoint props, CC0 pine and dead trees, rocks, grass, shrubs, stumps and logs, asset crates, barrels, sandbags, generator, terminal, lamps and signs (every barrel and crate is destructible), and a supply cache.
-- **Weapons (keys `1`–`5`):** MK18 carbine, MP5 submachine gun, M249 light machine gun, M40 marksman rifle (scoped), and M9 sidearm. Each uses a CC0 Quaternius low-poly mesh with gloved hands and sleeves, and has its own magazine, reload time, fire rate, recoil, spread, ADS zoom and reload/raise/recoil animation. Aiming down sights brings the weapon up centred over its top rail, with the eye just above it so the front sight points at the centre of the screen; the M40 shows a round scope view with a fine crosshair. `B` changes fire mode, `R` reloads.
+- **Weapons (keys `1`–`5`):** each weapon has its own procedural first-person model with gloved hands, a role, and its own handling:
+  - **MK18 carbine** — balanced 5.56 mm assault carbine. `AUTO` / `SEMI`.
+  - **MP5 submachine gun** — fast 9 mm close-quarter weapon. `AUTO` / `3-RD BURST` / `SEMI`.
+  - **M249 light machine gun** — 100-round belt-fed 5.56 mm support weapon. Steadier when prone, slow to raise.
+  - **M40 marksman rifle** — scoped 7.62 mm bolt rifle. `SEMI`; aiming down sights shows a round scope view with a mil-dot reticle and a zeroing plate.
+  - **M9 sidearm** — quick 9 mm pistol with the fastest raise and reload.
+
+  Recoil climbs with each shot and decays back on target. Spread grows with sustained fire (bloom), movement, jumping and stance. Damage falls off with distance on every weapon. Reloads run in stages: magazine out, magazine in, bolt rack, each with its own sound. Firing ejects brass casings and muzzle smoke, with a flash, recoil kick and weapon-specific gunshot audio (plus a kill-confirm tone on a down). `B` changes fire mode, `R` reloads.
 - **Grenades (`G`):** thrown fragmentation grenades bounce on terrain, explode after a short fuse and hurt everyone and every vehicle in the blast radius. Carry 4; the supply cache refills them.
 - **Ballistics:** simulated projectiles with gravity drop, swept raycasts, surface effects, thin-cover penetration, destructible props, barrel chain reactions and explosions. Vehicle hulls can be shot and destroyed.
 - **Cameras (`V`):** first-person and third-person on foot (with a visible low-poly operator body). Aiming down sights always uses the sights. Vehicles use a chase camera.
@@ -61,7 +68,7 @@ Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operati
 - **Main menu and pause menu:** Deploy, Operations, Settings, Controls. Pause has Resume, Restart, Settings and Main Menu. Every listed button performs its action.
 - **Settings** (saved in `localStorage`): mouse sensitivity, field of view, invert Y, master volume, sun shadows on/off, render scale 0.5–1.0. Changes apply immediately.
 - **Day/night cycle and weather:** a full 24-hour day lasts 24 real minutes (`DAY_SECONDS` in `main.ts`). Sun position, sky colours, fog, light intensity and exposure blend through sunrise, day, sunset and night. Stars fade in at night. Weather cycles between clear, hazy and overcast, changing fog density and light.
-- **Zero-HUD play:** in the field the screen shows only the weapon viewmodel. The objective tracker, compass, threat banner, health, stamina, medkits, grenades, squad count, weapon and vehicle panels, prompts, hit marker, toasts and crosshair are hidden. A red damage vignette pulses at the screen edges when hit, with a stronger pulse below 34% health, and the sniper optic appears only at full aim. Main menu, pause, settings, controls, operations, tactical map, inventory, command menu and after-action reports still work.
+- **HUD and menus (React + Tailwind CSS v4 + shadcn/ui):** the in-play HUD shows the objective plate, compass with threat banner, mission clock, reticle, vitals (health, stamina, stance, medkits, grenades, squad count), weapon block (role, caliber, magazine, reserve, fire mode and slots `1`–`5`), vehicle block, interaction prompts, hit markers, kill feed and toasts. A red damage vignette pulses at the screen edges when hit. The sniper scope overlay fades in as the M40 aim settles. Main menu, operations, settings, controls, pause, after-action reports, inventory, squad orders, tactical map and the settings tabs are built from shadcn/ui components (`Button`, `Card`, `Badge`, `Progress`, `Tabs`, `Slider`, `Switch`, `Kbd`, `Separator`) over a shared dark dusk-tactical theme. The Three.js engine and gameplay logic stay in plain TypeScript; React reads two small external stores through `useSyncExternalStore`.
 - **Audio:** synthesized footsteps, gunfire, turret and cannon fire, reloads, impacts, explosions, radio cues, wind, engine and rotor loops, panned world gunfire.
 
 ## Controls
@@ -95,7 +102,7 @@ All third-party models are CC0 (public domain) and stored under `public/assets/m
 
 | Pack | Author | Used for | Link |
 | --- | --- | --- | --- |
-| Ultimate Gun Pack | Quaternius | Five first-person weapons and the carbine carried by soldiers | [OpenGameArt](https://opengameart.org/content/low-poly-guns-pack) |
+| Ultimate Gun Pack | Quaternius | The carbine carried by soldiers (first-person weapons are procedural, built in code) | [OpenGameArt](https://opengameart.org/content/low-poly-guns-pack) |
 | Ultimate Nature Pack | Quaternius | Pine and dead trees, rocks, bushes, grass, wheat, stumps and logs | [OpenGameArt](https://opengameart.org/content/low-poly-nature-pack-1) |
 | Low-poly Squad Kit 1.0 | Toolbench | Sandbags, crates, barrels, generator, terminal, lamps, signs, fences, pipes, chest, table, chair, tree, rock | [Toolbench](https://toolbenchdev.com/gamedev/cc0-game-assets/low-poly-squad-kit) |
 
@@ -106,6 +113,8 @@ All third-party models are CC0 (public domain) and stored under `public/assets/m
 | Concern | Library | Why |
 | --- | --- | --- |
 | Rendering | [Three.js](https://threejs.org/) | WebGL scene graph, shadows, fog, camera rigs, instancing. |
+| UI | [React 19](https://react.dev/) + [Tailwind CSS v4](https://tailwindcss.com/) + [shadcn/ui](https://ui.shadcn.com/) (Radix UI) | HUD, menus, overlays and panels; shadcn components live in `src/components/ui/`. |
+| Icons | [lucide-react](https://lucide.dev/) | UI icons. |
 | Physics / collision | [Rapier 3D (compat)](https://rapier.rs/) | Kinematic character controller and raycasts for movement, ballistics, AI sight and vehicle collisions. |
 | Procedural audio | [Tone.js](https://tonejs.github.io/) | Web Audio synthesis, noise beds, spatial panners and a shared listener. |
 | AI navigation | Custom grid A* | See the note below. |
@@ -131,8 +140,11 @@ src/
 │   ├── Environment.ts       # Terrain, station, helipad, cover, props, interactables, objective and waypoint markers
 │   └── MissionManager.ts    # Objective chain (move / interact / eliminate / destroy), win/fail snapshots
 ├── combat/
-│   ├── Weapons.ts           # Five weapon classes, magazines, reload, fire modes, recoil, spread, ADS, view models
-│   ├── Ballistics.ts        # Projectiles, gravity, penetration, impacts, explosions, grenades, dust, tracers
+│   ├── weaponSpecs.ts       # Weapon specs, fire modes, skins, view profiles, optional tuning fields
+│   ├── weaponModels.ts      # Procedural first-person models, hands, sights, muzzle flash (merged per material)
+│   ├── weaponFx.ts          # Brass casing and muzzle smoke pools
+│   ├── Weapons.ts           # Weapon handling: burst, bloom, recoil climb, ADS, staged reloads, view-model pose
+│   ├── Ballistics.ts        # Projectiles, gravity, damage falloff, penetration, impacts, explosions, grenades, dust, tracers
 │   └── HealthSystem.ts      # Health, injury state, medkits, resupply
 ├── ai/
 │   ├── Perception.ts        # Nav grid + A*, cover search, sight cones and hearing
@@ -143,16 +155,24 @@ src/
 ├── support/
 │   └── AirSupport.ts        # Viper 1 close air support: sortie limits, attack run, jet model, events
 ├── ui/
-│   ├── HUD.ts               # HUD and menu screens: main menu, operations, settings, controls, pause, reports
-│   ├── TacticalMap.ts       # Canvas overhead map with zoom, cursor, waypoint, CAS target and vehicles
-│   ├── CommandMenu.ts       # Squad order panel and roster
-│   └── Inventory.ts         # Loadout overlay
+│   ├── store.ts             # hudStore (per-frame HUD), uiStore (screens, panels, overlays), actions
+│   ├── UiApp.tsx            # React root: picks the active screen, panel or overlay
+│   ├── mount.tsx            # Mounts the React tree into #ui-root
+│   ├── components/          # HudLayer, StartScreen, Panels, ModalScreens, Overlays (Tailwind + shadcn/ui)
+│   ├── HUD.ts               # Facade over the stores; keeps the game-facing HUD API
+│   ├── TacticalMap.ts       # Facade over the map overlay; mapRenderer.ts draws the canvas
+│   ├── CommandMenu.ts       # Facade for squad orders and roster
+│   └── Inventory.ts         # Facade for the loadout overlay
+├── components/
+│   └── ui/                  # shadcn/ui components (radix-nova style)
+├── lib/
+│   └── utils.ts             # cn() class merge helper
 ├── types/
 │   └── index.ts             # Shared interfaces, Team enum, settings, snapshots
-└── style.css                # Full UI styling and responsive rules
+└── style.css                # Tailwind v4 entry, shadcn tokens, dusk-tactical HUD/menu/overlay/scope/map styles
 ```
 
-**Dependency direction:** `main.ts` constructs and owns every system. `Physics`, `Renderer`, `Audio` and `Input` know nothing about gameplay. `Environment` asks `Physics` for colliders and exposes props, interactables, the height function and markers. `Weapons` emits shot requests; `Ballistics` knows only `Physics`, `Environment` and hit targets. `EnemyAI` and `SquadAI` emit events; they never touch health, audio or the DOM. `VehicleSystem` takes input and returns state, shots and damage results; `main.ts` resolves explosions and HUD. UI classes only render snapshots.
+**Dependency direction:** `main.ts` constructs and owns every system. `Physics`, `Renderer`, `Audio` and `Input` know nothing about gameplay. `Environment` asks `Physics` for colliders and exposes props, interactables, the height function and markers. `Weapons` emits shot requests; `Ballistics` knows only `Physics`, `Environment` and hit targets. `EnemyAI` and `SquadAI` emit events; they never touch health, audio or the DOM. `VehicleSystem` takes input and returns state, shots and damage results; `main.ts` resolves explosions and HUD. UI facades push snapshots into the stores; React components render them.
 
 **One playing frame:**
 
@@ -166,7 +186,8 @@ src/
 
 ## Balance and next steps
 
-- Tuning lives in: `WEAPON_SPECS` (`combat/Weapons.ts`), `VEHICLE_SPECS` and `SPAWNS` (`vehicles/Vehicles.ts`), enemy/squad spawns and sight ranges (`ai/EnemyAI.ts`, `ai/SquadAI.ts`), and `OPERATIONS` / `DAY_SECONDS` (`main.ts`).
+- Tuning lives in: `WEAPON_SPECS` and `VIEW_PROFILES` (`combat/weaponSpecs.ts`), `VEHICLE_SPECS` and `SPAWNS` (`vehicles/Vehicles.ts`), enemy/squad spawns and sight ranges (`ai/EnemyAI.ts`, `ai/SquadAI.ts`), and `OPERATIONS` / `DAY_SECONDS` (`main.ts`).
+- UI components live in `src/components/ui/` (shadcn/ui) and `src/ui/components/` (game screens). Add shared components with `npx shadcn@latest add <name>`.
 - **Next ideas:** AI using vehicles, a larger island with villages and rivers, a scenario editor, baked navmesh, refined vehicle physics and more close-air-support airframes (napalm, smoke, medevac).
 
 ## Design documents (open-world expansion)

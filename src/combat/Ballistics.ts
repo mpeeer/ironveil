@@ -115,6 +115,8 @@ interface Projectile {
   trailPositions: Float32Array;
   color: number;
   explosion: { radius: number; damage: number } | null;
+  start: THREE.Vector3;
+  falloff: { start: number; end: number; min: number } | null;
 }
 
 interface TracerFx {
@@ -294,6 +296,11 @@ export class BallisticsSystem {
       trailPositions,
       color: shot.explosion ? 0xffb066 : color,
       explosion: shot.explosion ?? null,
+      start: new THREE.Vector3(shot.origin.x, shot.origin.y, shot.origin.z),
+      falloff:
+        shot.spec.falloffStart !== undefined && shot.spec.falloffEnd !== undefined
+          ? { start: shot.spec.falloffStart, end: shot.spec.falloffEnd, min: shot.spec.falloffMin ?? 1 }
+          : null,
     };
     this.writeTrail(projectile, projectile.position.x, projectile.position.y, projectile.position.z);
     this.projectiles.push(projectile);
@@ -436,7 +443,9 @@ export class BallisticsSystem {
       }
 
       if (charTarget && charPoint && charT <= worldT) {
-        const damage = charHead ? p.damage * 2.1 : p.damage;
+        const charDist = Math.hypot(charPoint.x - p.start.x, charPoint.y - p.start.y, charPoint.z - p.start.z);
+        const baseDamage = p.damage * this.falloffFactor(p, charDist);
+        const damage = charHead ? baseDamage * 2.1 : baseDamage;
         onImpact({
           kind: 'character',
           position: charPoint,
@@ -465,7 +474,8 @@ export class BallisticsSystem {
         let exploded = false;
         let propDestroyed = false;
         if (isProp && prop && propId) {
-          const propDamage = p.damage * 0.9;
+          const propDist = Math.hypot(worldPoint.x - p.start.x, worldPoint.y - p.start.y, worldPoint.z - p.start.z);
+          const propDamage = p.damage * this.falloffFactor(p, propDist) * 0.9;
           propDestroyed = this.environment.damageProp(propId, propDamage);
           exploded = propDestroyed && prop.kind === 'barrel';
           onImpact({
@@ -631,6 +641,15 @@ export class BallisticsSystem {
     const back = this.physics.castRay(probeOrigin, { x: -dir.x, y: -dir.y, z: -dir.z }, PROBE_LENGTH);
     if (!back || back.colliderHandle !== hitHandle) return 0.04;
     return Math.max(0.02, PROBE_LENGTH - back.distance);
+  }
+
+  /** Damage multiplier for the distance a round has travelled: full power, then linear drop. */
+  private falloffFactor(p: Projectile, distance: number): number {
+    const f = p.falloff;
+    if (!f || f.end <= f.start) return 1;
+    if (distance <= f.start) return 1;
+    if (distance >= f.end) return f.min;
+    return 1 + (f.min - 1) * ((distance - f.start) / (f.end - f.start));
   }
 
   private writeTrail(p: Projectile, headX: number, headY: number, headZ: number): void {

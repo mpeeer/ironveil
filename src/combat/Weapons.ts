@@ -1,454 +1,117 @@
 import * as THREE from 'three';
-import type { Stance, Vector3Like } from '../types';
-import { getGunAsset, type GunAssetKey } from '../assets/AssetLibrary';
+import { buildWeaponModel, type BuiltWeapon } from './weaponModels';
+import { WeaponFx } from './weaponFx';
+import {
+  SKINS,
+  WEAPON_SPECS,
+  weaponFireModeLabel,
+  type InventoryWeaponView,
+  type WeaponIntent,
+  type WeaponRuntime,
+  type WeaponSkin,
+  type WeaponSoundKind,
+  type WeaponSpec,
+  type WeaponUpdate,
+} from './weaponSpecs';
 
-export type FireMode = 'semi' | 'auto';
-export type WeaponSkin = 'rifle' | 'smg' | 'lmg' | 'sniper' | 'pistol';
+export * from './weaponSpecs';
 
-export interface WeaponSpec {
-  id: string;
-  name: string;
-  /** Short label shown in the HUD slot row and inventory. */
-  shortName: string;
-  caliber: string;
-  skin: WeaponSkin;
-  magazineSize: number;
-  fireModes: FireMode[];
-  /** Base damage for one body hit. */
-  damage: number;
-  roundsPerMinute: number;
-  muzzleVelocity: number;
-  /** Sound radius in metres for AI hearing. */
-  noiseRadius: number;
-  recoilPitch: number;
-  recoilYaw: number;
-  /** Cone half-angle in degrees when firing from the hip and from the sights. */
-  spreadHip: number;
-  spreadAds: number;
-  adsFov: number;
-  adsTime: number;
-  reloadTime: number;
-  reserveAmmo: number;
-}
-
-export const WEAPON_SPECS: readonly WeaponSpec[] = Object.freeze([
-  {
-    id: 'mk18',
-    name: 'MK18 CARBINE',
-    shortName: 'MK18',
-    caliber: '5.56',
-    skin: 'rifle',
-    magazineSize: 30,
-    fireModes: ['auto', 'semi'],
-    damage: 34,
-    roundsPerMinute: 720,
-    muzzleVelocity: 330,
-    noiseRadius: 95,
-    recoilPitch: 0.0105,
-    recoilYaw: 0.0048,
-    spreadHip: 1.55,
-    spreadAds: 0.22,
-    adsFov: 54,
-    adsTime: 0.2,
-    reloadTime: 2.1,
-    reserveAmmo: 150,
-  },
-  {
-    id: 'mp5',
-    name: 'MP5 SUBMACHINE GUN',
-    shortName: 'MP5',
-    caliber: '9 MM',
-    skin: 'smg',
-    magazineSize: 30,
-    fireModes: ['auto', 'semi'],
-    damage: 24,
-    roundsPerMinute: 860,
-    muzzleVelocity: 220,
-    noiseRadius: 72,
-    recoilPitch: 0.0072,
-    recoilYaw: 0.004,
-    spreadHip: 1.7,
-    spreadAds: 0.3,
-    adsFov: 60,
-    adsTime: 0.16,
-    reloadTime: 1.75,
-    reserveAmmo: 150,
-  },
-  {
-    id: 'm249',
-    name: 'M249 LIGHT MACHINE GUN',
-    shortName: 'M249',
-    caliber: '5.56 BELT',
-    skin: 'lmg',
-    magazineSize: 100,
-    fireModes: ['auto'],
-    damage: 36,
-    roundsPerMinute: 800,
-    muzzleVelocity: 350,
-    noiseRadius: 115,
-    recoilPitch: 0.0135,
-    recoilYaw: 0.0072,
-    spreadHip: 2.7,
-    spreadAds: 0.4,
-    adsFov: 58,
-    adsTime: 0.34,
-    reloadTime: 3.8,
-    reserveAmmo: 200,
-  },
-  {
-    id: 'm40',
-    name: 'M40 MARKSMAN RIFLE',
-    shortName: 'M40',
-    caliber: '7.62',
-    skin: 'sniper',
-    magazineSize: 5,
-    fireModes: ['semi'],
-    damage: 96,
-    roundsPerMinute: 42,
-    muzzleVelocity: 430,
-    noiseRadius: 125,
-    recoilPitch: 0.042,
-    recoilYaw: 0.012,
-    spreadHip: 3.4,
-    spreadAds: 0.035,
-    adsFov: 26,
-    adsTime: 0.32,
-    reloadTime: 2.9,
-    reserveAmmo: 25,
-  },
-  {
-    id: 'm9',
-    name: 'M9 SIDEARM',
-    shortName: 'M9',
-    caliber: '9 MM',
-    skin: 'pistol',
-    magazineSize: 15,
-    fireModes: ['semi'],
-    damage: 24,
-    roundsPerMinute: 420,
-    muzzleVelocity: 190,
-    noiseRadius: 70,
-    recoilPitch: 0.017,
-    recoilYaw: 0.006,
-    spreadHip: 1.15,
-    spreadAds: 0.32,
-    adsFov: 68,
-    adsTime: 0.15,
-    reloadTime: 1.6,
-    reserveAmmo: 45,
-  },
-]);
-
-/** Short slot labels such as '1 MK18', derived from the weapon order. */
-export const WEAPON_SLOT_LABELS: readonly string[] = Object.freeze(
-  WEAPON_SPECS.map((spec, index) => `${index + 1} ${spec.shortName}`),
-);
-
-export interface ShotRequest {
-  origin: Vector3Like;
-  direction: Vector3Like;
-  spec: WeaponSpec;
-}
-
-export interface WeaponIntent {
-  origin: Vector3Like;
-  forward: Vector3Like;
-  triggerHeld: boolean;
-  triggerPressed: boolean;
-  aimHeld: boolean;
-  reloadPressed: boolean;
-  fireModePressed: boolean;
-  switchTo: number | null;
-  stance: Stance;
-  sprinting: boolean;
-  moving: boolean;
-  grounded: boolean;
-}
-
-export interface WeaponUpdate {
-  shots: ShotRequest[];
-  recoilPitch: number;
-  recoilYaw: number;
-  reloadStarted: boolean;
-  reloadFinished: boolean;
-  dryFire: boolean;
-  switched: boolean;
-  fireModeChanged: boolean;
-}
-
-export interface InventoryWeaponView {
-  slot: number;
-  name: string;
-  shortName: string;
-  caliber: string;
-  ammoInMag: number;
-  magazineSize: number;
-  reserve: number;
-  equipped: boolean;
-}
-
-interface WeaponRuntime {
-  spec: WeaponSpec;
-  ammoInMag: number;
-  reserve: number;
-  fireModeIndex: number;
-}
-
-interface ViewModelPose {
-  hip: [number, number, number];
-  ads: [number, number, number];
-  adsYaw: number;
-}
-
-// ADS centres the weapon and lifts the eye just above the top rail, so the front
-// sight points at the middle of the screen instead of the stock filling it.
-const VIEW_POSES: Record<WeaponSkin, ViewModelPose> = {
-  rifle: { hip: [0.235, -0.25, -0.92], ads: [0, -0.228, -0.9], adsYaw: 0 },
-  smg: { hip: [0.22, -0.23, -0.78], ads: [0, -0.222, -0.78], adsYaw: 0 },
-  lmg: { hip: [0.25, -0.265, -0.98], ads: [0, -0.248, -0.95], adsYaw: 0 },
-  sniper: { hip: [0.235, -0.235, -0.98], ads: [0, -0.2, -0.92], adsYaw: 0 },
-  pistol: { hip: [0.19, -0.195, -0.5], ads: [0, -0.166, -0.48], adsYaw: 0 },
+const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
+const smoothstep = (t: number): number => {
+  const x = clamp(t, 0, 1);
+  return x * x * (3 - 2 * x);
 };
-
-// CC0 Quaternius Ultimate Gun Pack meshes, recoloured for the valley's field palette.
-const GUN_KEYS: Record<WeaponSkin, GunAssetKey> = {
-  rifle: 'mk18',
-  smg: 'mp5',
-  lmg: 'm249',
-  sniper: 'm40',
-  pistol: 'm9',
-};
-
-const GLOVE = 0x3f473f;
-const SLEEVE_A = 0x59674e;
-const SLEEVE_B = 0x485541;
-const OLIVE_BOX = 0x4f5948;
-const DARK_STEEL = 0x24292c;
-
-const gunMaterial = new THREE.MeshStandardMaterial({
-  vertexColors: true,
-  roughness: 0.6,
-  metalness: 0.32,
-  flatShading: true,
-  emissive: 0x2c3235,
-  emissiveIntensity: 0.7,
-  fog: false,
-});
-
-const flashMaterial = new THREE.MeshBasicMaterial({
-  color: 0xffcf7a,
-  transparent: true,
-  opacity: 0.92,
-  blending: THREE.AdditiveBlending,
-  depthWrite: false,
-  fog: false,
-  toneMapped: false,
-});
-
-const flashGeometry = new THREE.OctahedronGeometry(0.075, 0);
-
-const unitBox = new THREE.BoxGeometry(1, 1, 1);
-// Six-sided tapered sleeve; its length runs along Z after the bake rotation.
-const unitLimb = new THREE.CylinderGeometry(0.72, 1, 1, 6, 1).rotateX(Math.PI / 2);
-const gloveMaterials = new Map<number, THREE.MeshStandardMaterial>();
-
-function partMaterial(color: number): THREE.MeshStandardMaterial {
-  let material = gloveMaterials.get(color);
-  if (!material) {
-    material = new THREE.MeshStandardMaterial({
-      color,
-      roughness: 0.86,
-      metalness: 0.04,
-      flatShading: true,
-      fog: false,
-    });
-    gloveMaterials.set(color, material);
-  }
-  return material;
-}
-
-function armPart(
-  parent: THREE.Object3D,
-  color: number,
-  w: number,
-  h: number,
-  d: number,
-  x: number,
-  y: number,
-  z: number,
-  rx = 0,
-  ry = 0,
-  rz = 0,
-): THREE.Mesh {
-  const mesh = new THREE.Mesh(unitBox, partMaterial(color));
-  mesh.scale.set(w, h, d);
-  mesh.position.set(x, y, z);
-  mesh.rotation.set(rx, ry, rz);
-  mesh.castShadow = false;
-  mesh.receiveShadow = false;
-  mesh.frustumCulled = false;
-  parent.add(mesh);
-  return mesh;
-}
-
-function armLimb(
-  parent: THREE.Object3D,
-  color: number,
-  sx: number,
-  sy: number,
-  len: number,
-  x: number,
-  y: number,
-  z: number,
-  rx = 0,
-  ry = 0,
-  rz = 0,
-): THREE.Mesh {
-  const mesh = new THREE.Mesh(unitLimb, partMaterial(color));
-  mesh.scale.set(sx, sy, len);
-  mesh.position.set(x, y, z);
-  mesh.rotation.set(rx, ry, rz);
-  mesh.frustumCulled = false;
-  parent.add(mesh);
-  return mesh;
-}
-
-/** First-person gloved hands and sleeves sized around each weapon class. */
-function addHands(group: THREE.Group, skin: WeaponSkin, hy: number, hz: number): void {
-  const gripZ = hz * 0.34;
-  const supportZ = -hz * 0.5;
-  const gripY = -hy * 0.96;
-
-  if (skin === 'pistol') {
-    armPart(group, GLOVE, 0.076, 0.1, 0.085, 0.008, gripY + 0.005, hz * 0.3 + 0.015, 0.22, 0, 0);
-    armLimb(group, SLEEVE_A, 0.058, 0.068, 0.5, 0.096, gripY - 0.115, hz * 0.3 + 0.23, 0.52, -0.36, 0);
-    armPart(group, GLOVE, 0.076, 0.086, 0.08, -0.03, gripY - 0.01, hz * 0.2, 0.12, 0, 0);
-    armLimb(group, SLEEVE_B, 0.054, 0.064, 0.48, -0.1, gripY - 0.115, hz * 0.2 + 0.21, 0.5, 0.34, 0);
-    return;
-  }
-
-  // Trigger hand wrapped around the pistol grip.
-  armPart(group, GLOVE, 0.078, 0.094, 0.09, 0.008, gripY + 0.005, gripZ + 0.015, 0.22, 0, 0);
-  armLimb(group, SLEEVE_A, 0.064, 0.074, 0.56, 0.1, gripY - 0.11, gripZ + 0.27, 0.54, -0.38, 0);
-
-  // Support hand cupping the handguard / fore-end.
-  armPart(group, GLOVE, 0.078, 0.064, 0.118, -0.002, -hy * 0.5, supportZ, 0.08, 0, 0);
-  armLimb(group, SLEEVE_B, 0.06, 0.07, 0.62, -0.092, -hy * 0.5 - 0.12, supportZ + 0.31, 0.52, 0.42, 0);
-}
-
-
-/** Builds a first-person weapon from the baked Quaternius mesh plus LMG kit parts. */
-function buildWeaponModel(skin: WeaponSkin): { group: THREE.Group; flash: THREE.Mesh } {
-  const group = new THREE.Group();
-  const asset = getGunAsset(GUN_KEYS[skin]);
-  const [hx, hy, hz] = asset.halfExtents;
-
-  const model = new THREE.Mesh(asset.geometry, gunMaterial);
-  model.name = `gun-${skin}`;
-  model.frustumCulled = false;
-  group.add(model);
-
-  if (skin === 'lmg') {
-    // Belt box and folded bipod turn the carbine mesh into a light machine gun.
-    armPart(group, OLIVE_BOX, 0.1, 0.16, 0.18, 0, -hy * 0.92, 0.02);
-    armPart(group, DARK_STEEL, 0.07, 0.05, 0.13, 0, -hy * 0.52, 0.02);
-    armPart(group, DARK_STEEL, 0.04, 0.035, 0.06, 0, -hy * 0.52, -hz * 0.62);
-    armPart(group, DARK_STEEL, 0.016, 0.25, 0.02, hx + 0.055, -hy * 0.62, -hz * 0.66, -0.24, 0, 0.22);
-    armPart(group, DARK_STEEL, 0.016, 0.25, 0.02, -hx - 0.055, -hy * 0.62, -hz * 0.66, -0.24, 0, -0.22);
-  }
-
-  addHands(group, skin, hy, hz);
-
-  const flashMesh = new THREE.Mesh(flashGeometry, flashMaterial);
-  flashMesh.position.set(0, asset.muzzleY, -(hz + 0.015));
-  const fs = skin === 'pistol' ? 0.55 : skin === 'sniper' || skin === 'lmg' ? 1.1 : 0.9;
-  flashMesh.scale.set(0.8 * fs, 0.8 * fs, 1.9 * fs);
-  flashMesh.visible = false;
-  flashMesh.frustumCulled = false;
-  group.add(flashMesh);
-  return { group, flash: flashMesh };
-}
-
-const SKINS: WeaponSkin[] = ['rifle', 'smg', 'lmg', 'sniper', 'pistol'];
-
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-
-function smoothstep(t: number): number {
-  const c = Math.min(1, Math.max(0, t));
-  return c * c * (3 - 2 * c);
-}
+const easeOutCubic = (t: number): number => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
 
 /**
- * Weapon handling: magazines, reserve ammo, reload, fire modes, recoil, spread,
- * aim-down-sights, and the procedural first-person view model for each weapon class.
- * It does not know about Physics or enemies; it emits ShotRequest objects that
- * main.ts hands to the ballistics system.
+ * First-person weapon system: handling rules plus a procedural animated view model.
+ * Public surface matches the old system so the game loop wiring stays small.
  */
+/** Muzzle flash lifetime. Longer than the largest frame step (0.05 s) so slow frames still show it. */
+const MUZZLE_FLASH_TIME = 0.085;
+
 export class WeaponSystem {
   readonly viewModel = new THREE.Group();
+  runtime: WeaponRuntime[];
 
-  private readonly runtimes: WeaponRuntime[];
-  private readonly models: Record<WeaponSkin, { group: THREE.Group; flash: THREE.Mesh }>;
+  private readonly models: Record<WeaponSkin, BuiltWeapon>;
+  private readonly fx: WeaponFx;
   private equippedIndex = 0;
 
   private fireTimer = 0;
   private raiseTimer = 0;
+  private raiseTotal = 0.3;
   private reloadTimer = -1;
-  private reloadTotal = 0;
+  private reloadTotal = 1;
+  private reloadCueMask = 0;
+  private burstLeft = 0;
+  private pressBuffer = 0;
+  private bloom = 0;
+  private shotsFired = 0;
+  private sinceShot = 1;
+  private recoilVis = 0;
+  private recoilSide = 1;
+  private boltKick = 0;
   private adsBlend = 0;
   private sprintT = 0;
-  private bloom = 0;
-  private recoilVis = 0;
-  private flashTimer = 0;
-  private loadT = 0;
   private bobTime = 0;
+  private bobAmount = 0;
+  private swayX = 0;
+  private swayY = 0;
+  private landOffset = 0;
+  private airTime = 0;
+  private wasGrounded = true;
+  private flashTimer = 0;
   private spreadDeg = 1;
+  private idleT = 0;
 
   constructor(specs: WeaponSpec[] = [...WEAPON_SPECS]) {
-    this.viewModel.name = 'view-model';
-    this.runtimes = specs.map((spec) => ({
+    this.runtime = specs.map((spec) => ({
       spec,
       ammoInMag: spec.magazineSize,
       reserve: spec.reserveAmmo,
       fireModeIndex: 0,
     }));
-
-    this.models = {} as Record<WeaponSkin, { group: THREE.Group; flash: THREE.Mesh }>;
+    this.viewModel.name = 'weapon-viewmodel';
+    this.models = {} as Record<WeaponSkin, BuiltWeapon>;
     for (const skin of SKINS) {
       const built = buildWeaponModel(skin);
-      built.group.name = `view-${skin}`;
-      this.models[skin] = built;
+      built.group.visible = false;
       this.viewModel.add(built.group);
+      this.models[skin] = built;
     }
-    this.applyModelVisibility();
-    this.reset();
+    this.fx = new WeaponFx(this.viewModel);
+    // Soft fill light carried by the view model so the gun reads against dusk light.
+    const fill = new THREE.PointLight(0xffe4c4, 0.9, 2.6, 1.5);
+    fill.position.set(0.12, 0.26, 0.14);
+    this.viewModel.add(fill);
+    this.spreadDeg = this.equipped.spreadHip;
+    this.syncModelVisibility();
   }
 
   get equipped(): WeaponSpec {
-    return this.runtimes[this.equippedIndex].spec;
+    return this.runtime[this.equippedIndex].spec;
+  }
+
+  get soundKind(): WeaponSoundKind {
+    return this.equipped.skin;
   }
 
   get equippedSlot(): number {
-    return this.equippedIndex;
+    return this.equippedIndex + 1;
   }
 
   get slotCount(): number {
-    return this.runtimes.length;
+    return this.runtime.length;
   }
 
   get ammoInMag(): number {
-    return this.runtimes[this.equippedIndex].ammoInMag;
+    return this.runtime[this.equippedIndex].ammoInMag;
   }
 
   get reserve(): number {
-    return this.runtimes[this.equippedIndex].reserve;
-  }
-
-  get fireMode(): FireMode {
-    const runtime = this.runtimes[this.equippedIndex];
-    return runtime.spec.fireModes[runtime.fireModeIndex] ?? 'semi';
+    return this.runtime[this.equippedIndex].reserve;
   }
 
   get isReloading(): boolean {
@@ -456,112 +119,133 @@ export class WeaponSystem {
   }
 
   get reloadProgress(): number {
-    if (this.reloadTimer < 0 || this.reloadTotal <= 0) return 0;
-    return 1 - this.reloadTimer / this.reloadTotal;
+    if (this.reloadTimer < 0) return 0;
+    return clamp(1 - this.reloadTimer / this.reloadTotal, 0, 1);
   }
 
   get adsT(): number {
     return this.adsBlend;
   }
 
+  get adsActive(): boolean {
+    return this.adsBlend > 0.6;
+  }
+
   get spread(): number {
     return this.spreadDeg;
   }
 
-  /** True while the sights are up, used by the HUD reticle and third-person aiming. */
-  get adsActive(): boolean {
-    return this.adsBlend > 0.55;
+  get fireMode(): string {
+    const rt = this.runtime[this.equippedIndex];
+    return weaponFireModeLabel(rt.spec.fireModes[rt.fireModeIndex] ?? 'auto', rt.spec);
   }
 
-  getSlotInfo(slot: number): { name: string; ammoInMag: number; reserve: number } | null {
-    const runtime = this.runtimes[slot];
-    if (!runtime) return null;
-    return { name: runtime.spec.name, ammoInMag: runtime.ammoInMag, reserve: runtime.reserve };
+  /** 0..1 blend into the sniper scope overlay. Zero for every other weapon. */
+  get scopeT(): number {
+    if (this.equipped.skin !== 'sniper' || this.reloadTimer >= 0) return 0;
+    return smoothstep((this.adsBlend - 0.7) / 0.28);
   }
 
-  /** Full loadout list for the inventory screen. */
   getInventory(): InventoryWeaponView[] {
-    return this.runtimes.map((runtime, slot) => ({
-      slot,
-      name: runtime.spec.name,
-      shortName: runtime.spec.shortName,
-      caliber: runtime.spec.caliber,
-      ammoInMag: runtime.ammoInMag,
-      magazineSize: runtime.spec.magazineSize,
-      reserve: runtime.reserve,
-      equipped: slot === this.equippedIndex,
+    return this.runtime.map((rt, index) => ({
+      slot: index + 1,
+      name: rt.spec.name,
+      shortName: rt.spec.shortName,
+      caliber: rt.spec.caliber,
+      role: rt.spec.role ?? 'VEHICLE WEAPON',
+      fireMode: weaponFireModeLabel(rt.spec.fireModes[rt.fireModeIndex] ?? 'auto', rt.spec),
+      magazineSize: rt.spec.magazineSize,
+      ammoInMag: rt.ammoInMag,
+      reserve: rt.reserve,
+      equipped: index === this.equippedIndex,
     }));
   }
 
-  /** Equips a slot immediately (inventory screen). */
   equipSlot(slot: number): boolean {
-    if (slot < 0 || slot >= this.runtimes.length || slot === this.equippedIndex) return false;
+    if (!Number.isInteger(slot) || slot < 0 || slot >= this.runtime.length || slot === this.equippedIndex) {
+      return false;
+    }
     this.equippedIndex = slot;
     this.reloadTimer = -1;
-    this.raiseTimer = 0.28;
-    this.fireTimer = 0.06;
-    this.adsBlend = 0;
+    this.reloadCueMask = 0;
+    this.burstLeft = 0;
+    this.pressBuffer = 0;
     this.bloom = 0;
+    this.shotsFired = 0;
+    this.adsBlend = 0;
+    this.sprintT = 0;
+    this.recoilVis = 0;
+    this.flashTimer = 0;
+    this.raiseTotal = this.equipped.equipTime ?? 0.3;
+    this.raiseTimer = this.raiseTotal;
+    this.fireTimer = 0.06;
     this.spreadDeg = this.equipped.spreadHip;
-    this.applyModelVisibility();
+    this.syncModelVisibility();
     return true;
   }
 
-  /** Shows or hides the first-person view model (hidden behind menus and overlays). */
   setViewModelVisible(visible: boolean): void {
     this.viewModel.visible = visible;
   }
 
-  /** World position of the muzzle flash, for tracer starts. */
-  muzzlePosition(): Vector3Like {
-    const flash = this.models[this.equipped.skin].flash;
-    flash.updateWorldMatrix(true, false);
-    const e = flash.matrixWorld.elements;
-    return { x: e[12], y: e[13], z: e[14] };
+  muzzlePosition(): { x: number; y: number; z: number } {
+    const built = this.models[this.equipped.skin];
+    this.viewModel.updateWorldMatrix(true, true);
+    const out = built.flash.getWorldPosition(new THREE.Vector3());
+    return { x: out.x, y: out.y, z: out.z };
   }
 
   reset(): void {
-    for (const runtime of this.runtimes) {
-      runtime.ammoInMag = runtime.spec.magazineSize;
-      runtime.reserve = runtime.spec.reserveAmmo;
-      runtime.fireModeIndex = 0;
+    for (const rt of this.runtime) {
+      rt.ammoInMag = rt.spec.magazineSize;
+      rt.reserve = rt.spec.reserveAmmo;
+      rt.fireModeIndex = 0;
     }
     this.equippedIndex = 0;
     this.fireTimer = 0;
     this.raiseTimer = 0;
+    this.raiseTotal = 0.3;
     this.reloadTimer = -1;
-    this.reloadTotal = 0;
+    this.reloadCueMask = 0;
+    this.burstLeft = 0;
+    this.pressBuffer = 0;
+    this.bloom = 0;
+    this.shotsFired = 0;
+    this.sinceShot = 1;
+    this.recoilVis = 0;
+    this.boltKick = 0;
     this.adsBlend = 0;
     this.sprintT = 0;
-    this.bloom = 0;
-    this.recoilVis = 0;
+    this.swayX = 0;
+    this.swayY = 0;
+    this.bobAmount = 0;
+    this.landOffset = 0;
     this.flashTimer = 0;
-    this.loadT = 0;
-    this.bobTime = 0;
+    this.airTime = 0;
+    this.wasGrounded = true;
     this.spreadDeg = this.equipped.spreadHip;
-    this.applyModelVisibility();
-    this.updateViewModel(0, 0, 0, 0);
-  }
-
-  /** Supply cache effect: top up every magazine and the reserve. */
-  refill(): void {
-    for (const runtime of this.runtimes) {
-      runtime.ammoInMag = runtime.spec.magazineSize;
-      runtime.reserve = runtime.spec.reserveAmmo;
-    }
-    this.reloadTimer = -1;
-  }
-
-  private applyModelVisibility(): void {
     for (const skin of SKINS) {
-      const entry = this.models[skin];
-      const active = skin === this.equipped.skin;
-      entry.group.visible = active;
-      if (!active) entry.flash.visible = false;
+      const built = this.models[skin];
+      built.flashTimer = 0;
+      built.flash.visible = false;
+    }
+    this.fx.reset();
+    this.syncModelVisibility();
+  }
+
+  refill(): void {
+    for (const rt of this.runtime) {
+      rt.ammoInMag = rt.spec.magazineSize;
+      rt.reserve = rt.spec.reserveAmmo;
+    }
+    if (this.reloadTimer >= 0) {
+      this.reloadTimer = -1;
+      this.reloadCueMask = 0;
     }
   }
 
   update(dt: number, intent: WeaponIntent): WeaponUpdate {
+    const step = Math.max(0, Math.min(dt, 0.1));
     const result: WeaponUpdate = {
       shots: [],
       recoilPitch: 0,
@@ -571,184 +255,352 @@ export class WeaponSystem {
       dryFire: false,
       switched: false,
       fireModeChanged: false,
+      cues: [],
     };
 
-    this.fireTimer -= dt;
-    this.raiseTimer = Math.max(0, this.raiseTimer - dt);
-    this.bloom = Math.max(0, this.bloom - dt * 3.2);
-    this.recoilVis *= Math.exp(-13 * dt);
-    this.flashTimer -= dt;
+    const rt = this.runtime[this.equippedIndex];
+    const spec = rt.spec;
 
-    // --- weapon switch -----------------------------------------------------
-    if (intent.switchTo !== null && intent.switchTo >= 0 && intent.switchTo < this.runtimes.length && intent.switchTo !== this.equippedIndex) {
-      this.equippedIndex = intent.switchTo;
-      this.reloadTimer = -1;
-      this.raiseTimer = 0.28;
-      this.fireTimer = 0.06;
-      this.adsBlend = 0;
-      this.bloom = 0;
-      result.switched = true;
-      this.applyModelVisibility();
+    this.fireTimer = Math.max(0, this.fireTimer - step);
+    this.raiseTimer = Math.max(0, this.raiseTimer - step);
+    this.flashTimer = Math.max(0, this.flashTimer - step);
+    this.sinceShot += step;
+    if (this.sinceShot > 0.3) this.shotsFired = 0;
+    this.bloom = Math.max(0, this.bloom - step * (2.8 + this.bloom * 2.2));
+    this.recoilVis *= Math.exp(-9 * step);
+    this.boltKick *= Math.exp(-22 * step);
+    this.landOffset *= Math.exp(-9 * step);
+    this.idleT += step;
+
+    // --- Weapon switch
+    if (
+      intent.switchTo !== null &&
+      intent.switchTo >= 0 &&
+      intent.switchTo < this.runtime.length &&
+      intent.switchTo !== this.equippedIndex
+    ) {
+      if (this.equipSlot(intent.switchTo)) result.switched = true;
     }
 
-    const runtime = this.runtimes[this.equippedIndex];
-    const spec = runtime.spec;
-
-    // --- reload ------------------------------------------------------------
+    // --- Reload timeline and cues
     if (this.reloadTimer >= 0) {
-      this.reloadTimer -= dt;
+      this.reloadTimer -= step;
+      const rp = clamp(1 - this.reloadTimer / this.reloadTotal, 0, 1);
+      if (!(this.reloadCueMask & 1) && rp >= 0.2) {
+        this.reloadCueMask |= 1;
+        result.cues.push('mag-out');
+      }
+      if (!(this.reloadCueMask & 2) && rp >= 0.66) {
+        this.reloadCueMask |= 2;
+        result.cues.push('mag-in');
+      }
+      if (!(this.reloadCueMask & 4) && rp >= 0.86) {
+        this.reloadCueMask |= 4;
+        result.cues.push('bolt');
+      }
       if (this.reloadTimer <= 0) {
-        const missing = spec.magazineSize - runtime.ammoInMag;
-        const moved = Math.min(missing, runtime.reserve);
-        runtime.ammoInMag += moved;
-        runtime.reserve -= moved;
         this.reloadTimer = -1;
+        this.reloadCueMask = 0;
+        this.applyReload(rt);
         result.reloadFinished = true;
       }
-    } else if (intent.reloadPressed && runtime.ammoInMag < spec.magazineSize && runtime.reserve > 0) {
-      this.startReload(runtime);
-      result.reloadStarted = true;
     }
 
-    // --- fire mode ---------------------------------------------------------
-    if (intent.fireModePressed && spec.fireModes.length > 1 && this.raiseTimer <= 0) {
-      runtime.fireModeIndex = (runtime.fireModeIndex + 1) % spec.fireModes.length;
+    // --- Fire selector
+    if (intent.fireModePressed && spec.fireModes.length > 1) {
+      rt.fireModeIndex = (rt.fireModeIndex + 1) % spec.fireModes.length;
+      this.burstLeft = 0;
+      this.pressBuffer = 0;
+      this.fireTimer = Math.max(this.fireTimer, 0.14);
       result.fireModeChanged = true;
     }
-    const mode = spec.fireModes[runtime.fireModeIndex] ?? 'semi';
+    const mode = spec.fireModes[rt.fireModeIndex] ?? 'semi';
 
-    // --- aim down sights ---------------------------------------------------
-    const adsTarget = intent.aimHeld && !intent.sprinting && this.reloadTimer < 0 && this.raiseTimer <= 0 ? 1 : 0;
-    const adsRate = dt / Math.max(spec.adsTime, 0.05);
-    this.adsBlend = adsTarget > this.adsBlend ? Math.min(adsTarget, this.adsBlend + adsRate) : Math.max(adsTarget, this.adsBlend - adsRate);
-    this.sprintT = lerp(this.sprintT, intent.sprinting ? 1 : 0, 1 - Math.exp(-10 * dt));
+    // --- Aim down sights and sprint carry
+    const canAim = intent.aimHeld && !intent.sprinting && this.reloadTimer < 0 && this.raiseTimer <= 0;
+    const adsStep = step / Math.max(0.05, spec.adsTime);
+    this.adsBlend = canAim ? Math.min(1, this.adsBlend + adsStep) : Math.max(0, this.adsBlend - adsStep * 1.3);
+    const sprintTarget = intent.sprinting && !canAim ? 1 : 0;
+    this.sprintT += (sprintTarget - this.sprintT) * (1 - Math.exp(-step * (sprintTarget > this.sprintT ? 11 : 8)));
 
-    // --- trigger -----------------------------------------------------------
-    const wantsFire = mode === 'auto' ? intent.triggerHeld : intent.triggerPressed;
-    const ready = this.fireTimer <= 0 && this.raiseTimer <= 0 && this.reloadTimer < 0 && !intent.sprinting;
-    if (wantsFire && ready) {
-      if (runtime.ammoInMag > 0) {
-        runtime.ammoInMag--;
-        this.fireTimer = 60 / spec.roundsPerMinute;
-        result.shots.push(this.makeShot(intent, spec));
-        this.bloom = Math.min(1.9, this.bloom + 0.34);
-        this.recoilVis = Math.min(1.6, this.recoilVis + 0.95);
-        this.flashTimer = 0.05;
-        this.showMuzzleFlash();
+    // --- Reload request
+    if (intent.reloadPressed && this.startReload(rt)) result.reloadStarted = true;
 
-        const stanceMult = intent.stance === 'prone' ? 0.62 : intent.stance === 'crouch' ? 0.84 : 1;
-        const adsMult = 1 - 0.3 * this.adsBlend;
-        const moveMult = intent.grounded ? (intent.moving ? 1.16 : 1) : 1.6;
-        const kick = stanceMult * adsMult * moveMult;
-        result.recoilPitch = spec.recoilPitch * kick * (0.85 + Math.random() * 0.3);
-        result.recoilYaw = spec.recoilYaw * kick * (Math.random() * 2 - 1);
-      } else {
+    // --- Trigger
+    if (intent.triggerPressed) this.pressBuffer = 0.18;
+    else this.pressBuffer = Math.max(0, this.pressBuffer - step);
+    const ready =
+      this.fireTimer <= 0 && this.raiseTimer <= 0 && this.reloadTimer < 0 && this.sprintT < 0.45;
+    const fireRound = (): void => {
+      this.shotsFired = Math.min(this.shotsFired, 24);
+      this.fireOne(rt, spec, intent, result);
+    };
+    const emptyClick = (): void => {
+      if (this.fireTimer <= 0) {
         result.dryFire = true;
-        this.fireTimer = 0.24;
-        if (runtime.reserve > 0 && this.reloadTimer < 0) {
-          this.startReload(runtime);
-          result.reloadStarted = true;
+        this.fireTimer = 0.22;
+      }
+      if (this.startReload(rt)) result.reloadStarted = true;
+    };
+
+    if (mode === 'burst') {
+      if (this.burstLeft > 0) {
+        if (this.reloadTimer >= 0 || this.raiseTimer > 0 || intent.sprinting || rt.ammoInMag <= 0) {
+          this.burstLeft = 0;
+        } else if (this.fireTimer <= 0) {
+          this.burstLeft -= 1;
+          fireRound();
+        }
+      } else if (this.pressBuffer > 0 && ready) {
+        this.pressBuffer = 0;
+        if (rt.ammoInMag > 0) {
+          const count = Math.min(spec.burstCount ?? 3, rt.ammoInMag);
+          this.burstLeft = Math.max(0, count - 1);
+          fireRound();
+        } else {
+          emptyClick();
         }
       }
+    } else if (mode === 'auto') {
+      if (intent.triggerHeld && ready) {
+        if (rt.ammoInMag > 0) fireRound();
+        else emptyClick();
+      }
+    } else if (this.pressBuffer > 0 && ready) {
+      this.pressBuffer = 0;
+      if (rt.ammoInMag > 0) fireRound();
+      else emptyClick();
     }
 
-    // --- cone of fire ------------------------------------------------------
-    const baseSpread = lerp(spec.spreadHip, spec.spreadAds, this.adsBlend);
-    const stanceSpread = intent.stance === 'prone' ? 0.55 : intent.stance === 'crouch' ? 0.82 : 1;
-    const moveSpread = intent.moving ? (intent.sprinting ? 2.3 : 1.35) : 1;
-    const airSpread = intent.grounded ? 1 : 1.9;
-    this.spreadDeg = baseSpread * stanceSpread * moveSpread * airSpread + this.bloom * (1 - 0.45 * this.adsBlend);
+    // --- Spread model
+    const adsEase = smoothstep(this.adsBlend);
+    const baseSpread = lerp(spec.spreadHip, spec.spreadAds, adsEase);
+    const stanceMul = intent.stance === 'prone' ? 0.5 : intent.stance === 'crouch' ? 0.8 : 1;
+    const speedK = clamp((intent.speed ?? (intent.moving ? 3.2 : 0)) / 4.3, 0, 1.4);
+    const moveMul = intent.moving && intent.grounded ? 1 + ((spec.moveSpread ?? 1.3) - 1) * clamp(speedK, 0.25, 1.3) : 1;
+    const airMul = intent.grounded ? 1 : 2.2;
+    this.spreadDeg = baseSpread * stanceMul * moveMul * airMul + this.bloom * (1 - 0.3 * adsEase);
 
-    this.updateViewModel(dt, intent.moving ? 1 : 0, intent.sprinting ? 1 : 0, this.reloadProgress);
-    // The sniper model yields to the round scope view once the optic is up.
-    const scopedOut = spec.skin === 'sniper' && this.adsBlend > 0.78 && this.reloadTimer < 0;
-    this.models[spec.skin].group.visible = !scopedOut;
+    // --- Landing weight
+    if (!intent.grounded) {
+      this.airTime += step;
+    } else {
+      if (!this.wasGrounded && this.airTime > 0.12) {
+        this.landOffset = -Math.min(0.06, 0.02 + this.airTime * 0.05);
+      }
+      this.airTime = 0;
+    }
+    this.wasGrounded = intent.grounded;
+
+    this.updateViewModel(step, intent);
     return result;
   }
 
-  private startReload(runtime: WeaponRuntime): void {
-    this.reloadTimer = runtime.spec.reloadTime;
-    this.reloadTotal = runtime.spec.reloadTime;
+  private startReload(rt: WeaponRuntime): boolean {
+    const spec = rt.spec;
+    if (this.reloadTimer >= 0 || rt.ammoInMag >= spec.magazineSize || rt.reserve <= 0 || this.raiseTimer > 0) {
+      return false;
+    }
+    this.reloadTimer = spec.reloadTime;
+    this.reloadTotal = Math.max(0.2, spec.reloadTime);
+    this.reloadCueMask = 0;
+    this.burstLeft = 0;
+    this.pressBuffer = 0;
+    return true;
   }
 
-  private makeShot(intent: WeaponIntent, spec: WeaponSpec): ShotRequest {
-    const f = intent.forward;
-    // Right-handed basis around the aim direction.
-    let rx = -f.z;
-    let rz = f.x;
-    const rl = Math.hypot(rx, rz);
-    if (rl < 1e-5) {
-      rx = 1;
-      rz = 0;
-    } else {
-      rx /= rl;
-      rz /= rl;
-    }
-    const ry = 0;
-    // up = right x forward
-    const ux = ry * f.z - rz * f.y;
-    const uy = rz * f.x - rx * f.z;
-    const uz = rx * f.y - ry * f.x;
+  private applyReload(rt: WeaponRuntime): void {
+    const need = rt.spec.magazineSize - rt.ammoInMag;
+    const take = Math.min(need, rt.reserve);
+    rt.ammoInMag += take;
+    rt.reserve -= take;
+  }
 
-    const angle = (this.spreadDeg * Math.PI) / 180;
-    const radius = Math.sqrt(Math.random()) * angle;
-    const theta = Math.random() * Math.PI * 2;
-    const tanR = Math.tan(radius);
-    const ox = Math.cos(theta) * tanR;
-    const oy = Math.sin(theta) * tanR;
+  private fireOne(rt: WeaponRuntime, spec: WeaponSpec, intent: WeaponIntent, result: WeaponUpdate): void {
+    rt.ammoInMag -= 1;
+    this.sinceShot = 0;
+    this.fireTimer = 60 / Math.max(1, spec.roundsPerMinute);
 
-    let dx = f.x + rx * ox + ux * oy;
-    let dy = f.y + ry * ox + uy * oy;
-    let dz = f.z + rz * ox + uz * oy;
-    const len = Math.hypot(dx, dy, dz) || 1;
-    dx /= len;
-    dy /= len;
-    dz /= len;
+    const adsEase = smoothstep(this.adsBlend);
+    const stanceMul = intent.stance === 'prone' ? 0.56 : intent.stance === 'crouch' ? 0.82 : 1;
+    const adsMul = 1 - 0.25 * adsEase;
+    const moveMul = intent.moving ? 1.22 : 1;
+    const airMul = intent.grounded ? 1 : 1.8;
+    const climb = 1 + Math.min(this.shotsFired, 8) * (spec.recoilClimb ?? 0.1);
+    const kick = stanceMul * adsMul * moveMul * airMul;
+    const side = this.shotsFired % 2 === 0 ? 1 : -1;
 
-    return {
-      origin: { ...intent.origin },
-      direction: { x: dx, y: dy, z: dz },
+    const pitchKick = spec.recoilPitch * kick * climb * (0.9 + Math.random() * 0.2);
+    const yawKick = spec.recoilYaw * kick * side * (0.6 + Math.random() * 0.6);
+    result.recoilPitch += pitchKick;
+    result.recoilYaw += yawKick;
+    this.shotsFired += 1;
+    this.bloom = Math.min(spec.bloomMax ?? 1.5, this.bloom + (spec.bloomPerShot ?? 0.15));
+
+    const spreadRad = (this.spreadDeg * Math.PI) / 180;
+    result.shots.push({
+      origin: intent.origin,
+      direction: this.aimDirection(intent.forward, spreadRad),
       spec,
-    };
+    });
+
+    this.recoilVis = Math.min(1.25, this.recoilVis + 0.8);
+    this.recoilSide = side;
+    this.boltKick = 1;
+
+    const built = this.models[spec.skin];
+    this.flashTimer = MUZZLE_FLASH_TIME;
+    built.flashScale = 0.85 + Math.random() * 0.5;
+    built.flash.rotation.z = Math.random() * Math.PI * 2;
+    this.fx.eject(built);
+    this.fx.smoke(built);
   }
 
-  private showMuzzleFlash(): void {
+  private aimDirection(forward: { x: number; y: number; z: number }, spreadRad: number): { x: number; y: number; z: number } {
+    const f = new THREE.Vector3(forward.x, forward.y, forward.z).normalize();
+    if (spreadRad <= 0.0001) return { x: f.x, y: f.y, z: f.z };
+    const up = Math.abs(f.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+    const right = new THREE.Vector3().crossVectors(f, up).normalize();
+    const upv = new THREE.Vector3().crossVectors(right, f).normalize();
+    const angle = Math.random() * Math.PI * 2;
+    const radius = Math.sqrt(Math.random()) * Math.tan(spreadRad);
+    const dir = f
+      .clone()
+      .addScaledVector(right, Math.cos(angle) * radius)
+      .addScaledVector(upv, Math.sin(angle) * radius)
+      .normalize();
+    return { x: dir.x, y: dir.y, z: dir.z };
+  }
+
+  private syncModelVisibility(): void {
+    if (this.runtime.length === 0) return;
+    const active = this.equipped.skin;
     for (const skin of SKINS) {
-      const entry = this.models[skin];
-      const active = skin === this.equipped.skin;
-      entry.flash.visible = active;
-      if (active) entry.flash.rotation.z = Math.random() * Math.PI;
+      const built = this.models[skin];
+      const show = skin === active && !(skin === 'sniper' && this.scopeT > 0.84);
+      built.group.visible = show;
+      if (!show) built.flash.visible = false;
     }
   }
 
-  private updateViewModel(dt: number, moving: number, sprinting: number, reloadProgress: number): void {
-    const skin = this.equipped.skin;
-    for (const key of SKINS) {
-      const entry = this.models[key];
-      if (key !== skin) entry.flash.visible = false;
-      else if (this.flashTimer <= 0) entry.flash.visible = false;
+  private updateViewModel(dt: number, intent: WeaponIntent): void {
+    const spec = this.equipped;
+    const skin = spec.skin;
+    const built = this.models[skin];
+    const ads = smoothstep(this.adsBlend);
+    const sprint = this.sprintT * (1 - ads);
+    const raise = easeOutCubic(1 - this.raiseTimer / Math.max(0.01, this.raiseTotal));
+    const lowered = 1 - raise;
+
+    // Look-lag sway: the gun trails behind quick turns and settles when aiming.
+    const swayScale = 1 - 0.72 * ads;
+    const lookX = intent.lookX ?? 0;
+    const lookY = intent.lookY ?? 0;
+    const tSwayX = clamp(lookX * 0.0009, -0.05, 0.05) * swayScale;
+    const tSwayY = clamp(lookY * 0.0009, -0.05, 0.05) * swayScale;
+    const swayK = 1 - Math.exp(-dt * 10);
+    this.swayX += (tSwayX - this.swayX) * swayK;
+    this.swayY += (tSwayY - this.swayY) * swayK;
+
+    // Walk bob: measured in metres and scaled down in the sights.
+    const speedK = intent.grounded ? clamp((intent.speed ?? (intent.moving ? 3.4 : 0)) / 4.3, 0, 1.35) : 0;
+    this.bobAmount += (speedK - this.bobAmount) * (1 - Math.exp(-dt * 7));
+    this.bobTime += dt * (2.0 + this.bobAmount * 8.4 + this.sprintT * 2.4);
+    const bobMul = (1 - 0.84 * ads) * (1 - 0.35 * sprint) * (0.3 + 0.7 * this.bobAmount);
+    const bobX = Math.sin(this.bobTime) * 0.0065 * bobMul;
+    const bobY = (Math.abs(Math.cos(this.bobTime)) - 0.5) * -0.008 * bobMul;
+    const breath = (1 - 0.6 * ads) * (1 - 0.6 * this.bobAmount);
+    const breathY = Math.sin(this.idleT * 1.35) * 0.0016 * breath;
+
+    // Rig motion carries the effects (casings, smoke) with the weapon.
+    this.viewModel.position.set(-this.swayX * 0.25 + bobX, -this.swayY * 0.16 + bobY * 0.6 + breathY, 0);
+    this.viewModel.rotation.set(
+      this.swayY * 1.1 + bobY * 1.8 + breathY * 1.4,
+      this.swayX * 1.35 + bobX * 1.6,
+      this.swayX * 0.75 + bobX * 1.4,
+    );
+
+    // Weapon pose: hip -> ADS -> sprint -> raise -> reload -> recoil.
+    const hip = built.hip;
+    const hipRot = built.hipRot;
+    let px = lerp(hip[0], 0, ads);
+    let py = lerp(hip[1], -built.sightY, ads);
+    let pz = lerp(hip[2], built.adsZ, ads);
+    let rx = lerp(hipRot[0], 0, ads);
+    let ry = lerp(hipRot[1], 0, ads);
+    let rz = lerp(hipRot[2], 0, ads);
+
+    const sprintAmp = skin === 'pistol' ? 0.55 : skin === 'lmg' ? 1.1 : 1;
+    px -= 0.035 * sprint * sprintAmp;
+    py -= 0.052 * sprint * sprintAmp;
+    pz += 0.02 * sprint;
+    rx -= 0.28 * sprint * sprintAmp;
+    ry += 0.52 * sprint * sprintAmp;
+    rz += 0.32 * sprint * sprintAmp;
+
+    py -= lowered * (skin === 'pistol' ? 0.2 : 0.17);
+    pz += lowered * 0.04;
+    rx -= lowered * 0.55;
+    rz += lowered * 0.22 * (skin === 'pistol' ? 0.4 : 1);
+
+    let reloadEnv = 0;
+    let rp = 0;
+    if (this.reloadTimer >= 0) {
+      rp = clamp(1 - this.reloadTimer / this.reloadTotal, 0, 1);
+      reloadEnv = smoothstep(rp / 0.16) * (1 - smoothstep((rp - 0.84) / 0.16));
+    }
+    const ra = built.reloadAmp * reloadEnv;
+    px -= 0.012 * ra;
+    py -= 0.036 * ra;
+    rz += 0.34 * ra;
+    rx += -0.12 * ra;
+    ry += 0.1 * ra;
+
+    const recoil = this.recoilVis;
+    pz += recoil * 0.05;
+    py += recoil * 0.012;
+    px += recoil * 0.012 * this.recoilSide * (1 - 0.5 * ads);
+    rx += recoil * 0.075;
+    rz += recoil * 0.02 * this.recoilSide;
+
+    py += this.landOffset * (1 - 0.4 * ads);
+    rx += this.landOffset * -0.9;
+
+    built.group.position.set(px, py, pz);
+    built.group.rotation.set(rx, ry, rz);
+
+    // Magazine leaves and re-enters the well between the mag-out and mag-in cues.
+    if (built.mag) {
+      let drop = 0;
+      if (reloadEnv > 0) {
+        if (rp < 0.2) drop = 0;
+        else if (rp < 0.4) drop = smoothstep((rp - 0.2) / 0.2);
+        else if (rp < 0.54) drop = 1;
+        else if (rp < 0.7) drop = 1 - smoothstep((rp - 0.54) / 0.16);
+      }
+      built.mag.position.copy(built.magBase);
+      built.mag.position.y -= drop * built.magDrop;
+      built.mag.position.z += drop * 0.03;
     }
 
-    const pose = VIEW_POSES[skin];
-    const ads = smoothstep(this.adsBlend);
-    this.loadT += (sprinting - this.loadT) * (1 - Math.exp(-10 * dt));
-    this.bobTime += dt * (moving > 0 ? (sprinting > 0 ? 11.5 : 7.4) : 1.5);
-    const bobAmp = (moving > 0 ? (sprinting > 0 ? 0.013 : 0.007) : 0.0016) * (1 - 0.85 * ads);
-    const bobX = Math.sin(this.bobTime) * bobAmp;
-    const bobY = Math.abs(Math.cos(this.bobTime)) * bobAmp * 0.85;
+    // Charging handle or slide: racks at the end of a reload and kicks with each shot.
+    if (built.bolt) {
+      let rack = 0;
+      if (this.reloadTimer >= 0) rack = Math.sin(clamp((rp - 0.78) / 0.2, 0, 1) * Math.PI);
+      built.bolt.position.copy(built.boltBase);
+      built.bolt.position.z += rack * built.boltTravel + this.boltKick * built.boltTravel * 0.55;
+      if (skin === 'sniper') built.bolt.rotation.z = rack * 0.55;
+    }
 
-    const dip = this.isReloading ? Math.sin(Math.min(1, reloadProgress) * Math.PI) : 0;
-    const lower = this.loadT;
+    if (this.flashTimer > 0 && built.group.visible) {
+      const k = this.flashTimer / MUZZLE_FLASH_TIME;
+      built.flash.visible = true;
+      built.flash.scale.setScalar(built.flashScale * (0.75 + 0.25 * k));
+    } else {
+      built.flash.visible = false;
+    }
 
-    const px = lerp(pose.hip[0], pose.ads[0], ads) + bobX * (1 - ads);
-    const py = lerp(pose.hip[1], pose.ads[1], ads) + bobY - dip * 0.17 - lower * 0.06;
-    const pz = lerp(pose.hip[2], pose.ads[2], ads) + this.recoilVis * 0.05;
-
-    this.viewModel.position.set(px, py, pz);
-    this.viewModel.rotation.set(
-      this.recoilVis * 0.085 - dip * 0.55 - lower * 0.22,
-      lerp(0.035, pose.adsYaw, ads),
-      dip * 0.38 + lower * 0.28 + bobX * 0.7,
-    );
+    this.fx.update(dt);
+    this.syncModelVisibility();
   }
 }

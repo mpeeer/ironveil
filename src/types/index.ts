@@ -233,8 +233,12 @@ export interface InteractionPrompt {
 
 export interface HudWeaponSnapshot {
   name: string;
+  /** Role line such as 'ASSAULT CARBINE'. */
+  role: string;
+  caliber: string;
   slotIndex: number;
   slotCount: number;
+  magazineSize: number;
   ammoInMag: number;
   reserve: number;
   fireMode: string;
@@ -243,6 +247,8 @@ export interface HudWeaponSnapshot {
   ads: boolean;
   /** Current cone of fire in degrees, used to scale the reticle. */
   spread: number;
+  /** 0..1 blend into the sniper scope overlay. */
+  scopeT: number;
   /** Short slot labels such as ['1 MK18', '2 MP5', ...]. Empty for vehicle weapons. */
   slotLabels: string[];
 }
@@ -290,6 +296,8 @@ export interface HudSnapshot {
   reticleVisible: boolean;
   /** True while the sniper scope fills the view (diegetic optic overlay, not a HUD panel). */
   scoped: boolean;
+  /** 0..1 scope overlay blend for the sniper rifle; 0 for all other weapons. */
+  scopeT: number;
 }
 
 export interface AfterActionStats {

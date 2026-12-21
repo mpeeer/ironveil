@@ -1058,6 +1058,10 @@ class Game {
         id: this.weapons.equipped.id,
         name: this.weapons.equipped.name,
         slot: this.weapons.equippedSlot,
+        role: this.weapons.equipped.role ?? '',
+        caliber: this.weapons.equipped.caliber,
+        magazineSize: this.weapons.equipped.magazineSize,
+        scopeT: this.weapons.scopeT,
         ammoInMag: this.weapons.ammoInMag,
         reserve: this.weapons.reserve,
         fireMode: this.weapons.fireMode,
@@ -1498,7 +1502,7 @@ class Game {
       ownerId: 'player',
       targets: this.playerTargetList(),
     });
-    this.audio.playerShot(shot.spec.skin === 'pistol' || shot.spec.skin === 'smg' ? 'pistol' : 'rifle');
+    this.audio.playerShot(shot.spec.skin);
 
     const stimulus = { position: this.player.feet, radius: shot.spec.noiseRadius, loudness: 1, kind: 'gunfire' as const };
     this.enemies.hearSound(stimulus);
@@ -1757,8 +1761,11 @@ class Game {
       }
       const result = this.enemies.takeDamage(event.targetId, event.damage, this.player.feet, true);
       if (result !== 'ignored') {
+        const killed = result === 'killed';
         this.audio.hitMarker(Boolean(event.headshot));
-        this.hud.hitMarker(Boolean(event.headshot));
+        if (killed) this.audio.killConfirm();
+        this.hud.hitMarker(Boolean(event.headshot), killed);
+        if (killed) this.hud.killFeed?.(event.headshot ? 'HEADSHOT' : 'HOSTILE DOWN', Boolean(event.headshot));
       }
       return;
     }
@@ -2035,8 +2042,11 @@ class Game {
     if (driving && vehicleWeapon) {
       weaponSnapshot = {
         name: `${vehicleWeapon.name} // TURRET`,
+        role: 'VEHICLE WEAPON',
+        caliber: '',
         slotIndex: 0,
         slotCount: 0,
+        magazineSize: 0,
         ammoInMag: vehicleWeapon.ammo,
         reserve: -1,
         fireMode: vehicleWeapon.fireMode,
@@ -2044,13 +2054,17 @@ class Game {
         reloadProgress: 0,
         ads: false,
         spread: 0.5,
+        scopeT: 0,
         slotLabels: [],
       };
     } else {
       weaponSnapshot = {
         name: weapon.equipped.name,
+        role: weapon.equipped.role ?? '',
+        caliber: weapon.equipped.caliber,
         slotIndex: weapon.equippedSlot,
         slotCount: weapon.slotCount,
+        magazineSize: weapon.equipped.magazineSize,
         ammoInMag: weapon.ammoInMag,
         reserve: weapon.reserve,
         fireMode: weapon.fireMode,
@@ -2058,12 +2072,13 @@ class Game {
         reloadProgress: weapon.reloadProgress,
         ads: weapon.adsActive,
         spread: weapon.spread,
+        scopeT: weapon.scopeT,
         slotLabels: [...WEAPON_SLOT_LABELS],
       };
     }
 
     const nearVehicle = driving ? null : this.vehicles.findNearest(this.player.feet);
-    const scopedSniper = !driving && weapon.adsActive && weapon.equipped.skin === 'sniper';
+    const scopedSniper = !driving && weapon.equipped.skin === 'sniper' && weapon.adsT > 0.55;
     const reticleVisible = driving ? vehicleWeapon !== null : !scopedSniper;
 
     this.hud.update({
@@ -2090,7 +2105,8 @@ class Game {
       vehicle: this.vehicles.getActiveHud(),
       vehiclePrompt: nearVehicle ? nearVehicle.name : null,
       reticleVisible,
-      scoped: scopedSniper && weapon.adsT > 0.78,
+      scoped: scopedSniper && weapon.scopeT > 0.55,
+      scopeT: driving ? 0 : weapon.scopeT,
     });
 
     const interactable = this.currentInteractable;
@@ -2400,12 +2416,16 @@ class Game {
       sprinting: this.player.sprinting,
       moving: this.player.horizontalSpeed > 0.6,
       grounded: this.player.grounded,
+      lookX: inputFrame.lookX,
+      lookY: inputFrame.lookY,
+      speed: this.player.horizontalSpeed,
     });
     if (weaponUpdate.recoilPitch !== 0 || weaponUpdate.recoilYaw !== 0) {
       this.player.addRecoil(weaponUpdate.recoilPitch, weaponUpdate.recoilYaw);
     }
     if (weaponUpdate.reloadStarted) this.audio.reloadStart();
     if (weaponUpdate.reloadFinished) this.audio.reloadEnd();
+    for (const cue of weaponUpdate.cues) this.audio.reloadCue(cue);
     if (weaponUpdate.dryFire) this.audio.dryFire();
     if (weaponUpdate.switched || weaponUpdate.fireModeChanged) this.audio.uiClick();
     for (const shot of weaponUpdate.shots) this.playerFire(shot);
