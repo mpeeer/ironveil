@@ -120,7 +120,7 @@ All third-party models are CC0 (public domain) and stored under `public/assets/m
 | AI navigation | Custom grid A* | See the note below. |
 | Build / types | Vite + TypeScript | Fast dev server and strict type checking. |
 
-**Navigation note:** `three-pathfinding` is still installed, but the runtime does not use polygon navmesh zones. `NavMeshRuntime` builds a coarse walkable grid from downward physics rays at startup (about 1.6 m cells), caches cover points, and runs A* with string-pulling.
+**Navigation note:** The runtime does not use polygon navmesh zones. `NavMeshRuntime` builds a coarse walkable grid from downward physics rays at startup (about 1.6 m cells), caches cover points, and runs A* with string-pulling.
 
 **Simplifications:** vehicles use kinematic driving and arcade helicopter flight (no wheel suspension or Rapier rigid bodies). AI soldiers fight on foot; they do not crew vehicles. Vehicle enter and exit is instant (no body animation). The island is the playable valley from the earlier build, not a full archipelago. There is no scenario editor or multiplayer yet.
 

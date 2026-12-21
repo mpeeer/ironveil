@@ -1,4 +1,3 @@
-import { TooltipProvider } from '@/components/ui/tooltip';
 import { HudLayer } from './components/HudLayer';
 import { StartScreen } from './components/StartScreen';
 import { ControlsPanel, OperationsPanel, SettingsPanel } from './components/Panels';
@@ -16,7 +15,7 @@ export function UiApp() {
   const showHud = ui.hudVisible && (screen === 'playing' || screen === 'paused');
 
   return (
-    <TooltipProvider delayDuration={250}>
+    <>
       {showHud && <HudLayer />}
 
       {screen === 'start' && panel === null && !overlayDim && <StartScreen />}
@@ -31,6 +30,6 @@ export function UiApp() {
       {ui.inventoryOpen && !mapOpen && <InventoryOverlay />}
       {ui.commandOpen && screen === 'playing' && !overlayDim && <CommandOverlay />}
       <MapOverlay />
-    </TooltipProvider>
+    </>
   );
 }
