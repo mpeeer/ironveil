@@ -126,6 +126,10 @@ export interface InputFrame {
   grenadePressed: boolean;
   /** I: toggle the inventory screen. */
   inventoryPressed: boolean;
+  /** J: toggle the contract board (M3). */
+  contractsPressed: boolean;
+  /** L: toggle the field journal screen (M5). */
+  journalPressed: boolean;
   /** F: enter or exit a vehicle. */
   vehiclePressed: boolean;
   zoomInPressed: boolean;
@@ -286,6 +290,19 @@ export interface HudSnapshot {
   vehiclePrompt: string | null;
   /** Show the aiming reticle (hidden while driving an unarmed seat or using the sniper scope). */
   reticleVisible: boolean;
+  /** M2: bleeding health points per minute (0 = not bleeding). */
+  bleedRate?: number;
+  /** M2: label of the worst bleeding wound, e.g. 'LEFT ARM'. */
+  bleedLabel?: string;
+  /** M2: treatment progress 0..1, or 0 when not treating. */
+  treatment?: number;
+  /** M2: player suppression meter 0..1. */
+  suppression?: number;
+  /** M2: squad radio contact state. */
+  comms?: 'in_contact' | 'out_of_contact';
+  /** M2: carried load in kilograms and its band. */
+  loadKg?: number;
+  loadBand?: string;
 }
 
 export interface AfterActionStats {
@@ -294,3 +311,38 @@ export interface AfterActionStats {
   squadTotal: number;
   health: number;
 }
+
+// ---------------------------------------------------------------------------
+// Campaign layer shared contracts (expansion M0)
+// ---------------------------------------------------------------------------
+
+export type FactionId = 'halcyon' | 'cinder' | 'saltworks' | 'neutral';
+
+export type ResourceKind = 'fuel' | 'ammo' | 'meds' | 'parts' | 'replacements';
+
+export type SectorId = string;
+
+/** Simulation tier for a sector (see docs/01). */
+export type SectorTier = 'live' | 'warm' | 'cold' | 'frozen';
+
+export type IntelMap = Record<FactionId, number>;
+
+export interface SectorBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface SectorState {
+  control: FactionId;
+  controlStrength: number;
+  loyalty: number;
+  unrest: number;
+  intel: IntelMap;
+  garrison: Record<string, number>;
+  alert: number;
+  lastEventAt: number;
+}
+
+export type ResourceStock = Record<ResourceKind, number>;

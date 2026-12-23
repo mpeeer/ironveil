@@ -4,6 +4,34 @@ import {
   type SoundStimulus,
 } from './Perception';
 import {
+  applyWound,
+  bleedRatePerMin,
+  createWoundState,
+  hasAnyWound,
+  hasBleeding,
+  pickTreatmentZone,
+  rollZone,
+  severityForDamage,
+  treatWound,
+  woundEffects,
+  zoneLabel,
+  type WoundEffects,
+  type WoundSeverity,
+  type WoundState,
+  type WoundZone,
+} from '../combat/Wounds';
+import {
+  neutralSuppressionEffects,
+  type SuppressionEffects,
+} from '../combat/Suppression';
+import {
+  ORDER_RULES,
+  SQUAD_COMMAND_LABELS,
+  type FlankSide,
+  type SquadCommand,
+} from '../combat/SquadCommands';
+import { assignFlankRoles, leanOutWindow } from './TacticalAI';
+import {
   createMarkerTexture,
   createSoldierModel,
   type AIWorld,
@@ -12,7 +40,13 @@ import {
   type SoldierPalette,
 } from './EnemyAI';
 
-export type SquadOrder = 'follow' | 'hold' | 'move' | 'engage';
+export type SquadOrder = SquadCommand;
+
+export interface SquadOrderOptions {
+  /** Target position for assault / suppress / flank (defaults to the known contact). */
+  target?: Vector3Like | null;
+  side?: FlankSide;
+}
 
 export interface SquadMemberState {
   id: string;
@@ -25,6 +59,16 @@ export interface SquadMemberState {
   maxHealth: number;
   /** Short human-readable activity for the command menu. */
   status: string;
+  /** Highest wound label on this soldier, or null when unwounded. */
+  wound: string | null;
+  /** Accuracy multiplier from wounds and suppression (1 = unhurt). */
+  aimMod: number;
+  /** Reload-time multiplier from wounds and suppression (1 = unhurt). */
+  reloadMod: number;
+  /** Current bleeding in health points per minute. */
+  bleedRate: number;
+  /** Suppression meter 0..1. */
+  suppression: number;
 }
 
 export type SquadEvent =
@@ -106,14 +150,21 @@ interface SquadMember {
   animMove: number;
   deathT: number;
   fallSide: number;
+  // --- M2 combat rules -----------------------------------------------------
+  wounds: WoundState;
+  aimMod: number;
+  reloadMod: number;
+  moveMod: number;
+  suppression: number;
+  burstSize: number;
+  role: 'base' | 'flanker' | 'none';
+  flankPos: Vector3Like | null;
+  flankApproach: Vector3Like | null;
+  suppressTimer: number;
+  treatTargetId: string | null;
+  treatTimer: number;
+  holdFireTimer: number;
 }
-
-const ORDER_LABELS: Record<SquadOrder, string> = {
-  follow: 'FOLLOWING',
-  hold: 'HOLDING',
-  move: 'MOVING',
-  engage: 'ENGAGING',
-};
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -142,6 +193,7 @@ export class SquadManager {
   private readonly members: SquadMember[] = [];
   private readonly pendingEvents: SquadEvent[] = [];
   private knownContact: Vector3Like | null = null;
+  private suppressionFor: (id: string) => SuppressionEffects = () => neutralSuppressionEffects();
 
   constructor(private readonly world: AIWorld) {
     const texture = createMarkerTexture('#7fe0b0');
@@ -163,7 +215,7 @@ export class SquadManager {
         maxHp: 100,
         alive: true,
         order: 'follow',
-        status: ORDER_LABELS.follow,
+        status: SQUAD_COMMAND_LABELS.follow,
         path: [],
         pathIndex: 0,
         pathGoalX: Number.NaN,
@@ -191,6 +243,19 @@ export class SquadManager {
         animMove: 0,
         deathT: 0,
         fallSide: Math.random() < 0.5 ? -1 : 1,
+        wounds: createWoundState(),
+        aimMod: 1,
+        reloadMod: 1,
+        moveMod: 1,
+        suppression: 0,
+        burstSize: 0,
+        role: 'none',
+        flankPos: null,
+        flankApproach: null,
+        suppressTimer: 0,
+        treatTargetId: null,
+        treatTimer: 0,
+        holdFireTimer: 0,
       });
     }
     this.reset({ x: 0, y: this.world.heightAt(0, 56), z: 56 }, 0);
@@ -217,7 +282,90 @@ export class SquadManager {
       health: Math.max(0, Math.round(m.hp)),
       maxHealth: m.maxHp,
       status: m.alive ? m.status : 'DOWN',
+      wound: this.woundLabel(m.wounds),
+      aimMod: m.aimMod,
+      reloadMod: m.reloadMod,
+      bleedRate: m.alive ? this.bleedRate(m.wounds) : 0,
+      suppression: m.suppression,
     }));
+  }
+
+  private woundLabel(wounds: WoundState): string | null {
+    if (!hasAnyWound(wounds)) return null;
+    let best: WoundZone | null = null;
+    let rank = 0;
+    for (const zone of Object.keys(wounds.zones) as WoundZone[]) {
+      const sev = wounds.zones[zone];
+      const r = sev === 'critical' ? 3 : sev === 'serious' ? 2 : sev === 'light' ? 1 : 0;
+      if (r > rank) {
+        rank = r;
+        best = zone;
+      }
+    }
+    if (!best) return null;
+    return `${wounds.zones[best].toUpperCase()} ${zoneLabel(best)}`;
+  }
+
+  private bleedRate(wounds: WoundState): number {
+    return bleedRatePerMin(wounds);
+  }
+
+  /** Squad centroid; the squad radio hub for comms checks. */
+  getCentroid(): Vector3Like {
+    const alive = this.members.filter((m) => m.alive);
+    if (alive.length === 0) return { ...this.members[0].feet };
+    let x = 0;
+    let y = 0;
+    let z = 0;
+    for (const m of alive) {
+      x += m.feet.x;
+      y += m.feet.y;
+      z += m.feet.z;
+    }
+    return { x: x / alive.length, y: y / alive.length, z: z / alive.length };
+  }
+
+  /** Fraction of full rifle load left (alive soldiers x 30 rounds). */
+  getAmmoFrac(): number {
+    const alive = this.members.filter((m) => m.alive);
+    if (alive.length === 0) return 0;
+    let rounds = 0;
+    for (const m of alive) rounds += Math.max(0, m.roundsLeft);
+    return rounds / (alive.length * 30);
+  }
+
+  /** True when any living soldier carries a wound that needs treatment. */
+  hasCasualty(): boolean {
+    return this.members.some((m) => m.alive && (hasAnyWound(m.wounds) || hasBleeding(m.wounds)));
+  }
+
+  /** Debug hook: inflicts a wound on one squad member. */
+  debugInflict(id: string, zone: WoundZone, severity: WoundSeverity): boolean {
+    const m = this.members.find((u) => u.id === id);
+    if (!m) return false;
+    applyWound(m.wounds, zone, severity);
+    return true;
+  }
+
+  private fx(m: SquadMember): WoundEffects {
+    return woundEffects(m.wounds);
+  }
+
+  private refreshCombatMods(m: SquadMember): void {
+    const fx = this.fx(m);
+    const sup = this.suppressionFor(m.id);
+    m.suppression = sup.level;
+    m.moveMod = fx.move * sup.move * (sup.forcedCover ? 0.85 : 1);
+    m.aimMod = fx.aim * sup.aim;
+    m.reloadMod = fx.reloadTime * sup.reload;
+  }
+
+  /** Speed adjusted for leg wounds and suppression. */
+  private moveSpeedOf(m: SquadMember, base: number): number {
+    let speed = base * m.moveMod;
+    const fx = this.fx(m);
+    if ((fx.noSprint || fx.immobile) && speed > 4.4) speed = 4.4 * m.moveMod;
+    return speed;
   }
 
   getCombatTargets(): CombatTarget[] {
@@ -265,7 +413,7 @@ export class SquadManager {
       m.hp = m.maxHp;
       m.alive = true;
       m.order = 'follow';
-      m.status = ORDER_LABELS.follow;
+      m.status = SQUAD_COMMAND_LABELS.follow;
       m.path = [];
       m.pathIndex = 0;
       m.pathGoalX = Number.NaN;
@@ -291,6 +439,19 @@ export class SquadManager {
       m.animMove = 0;
       m.deathT = 0;
       m.fallSide = Math.random() < 0.5 ? -1 : 1;
+      m.wounds = createWoundState();
+      m.aimMod = 1;
+      m.reloadMod = 1;
+      m.moveMod = 1;
+      m.suppression = 0;
+      m.burstSize = 0;
+      m.role = 'none';
+      m.flankPos = null;
+      m.flankApproach = null;
+      m.suppressTimer = 0;
+      m.treatTargetId = null;
+      m.treatTimer = 0;
+      m.holdFireTimer = 0;
       m.model.group.visible = true;
       m.model.group.rotation.z = 0;
       m.model.group.position.set(m.feet.x, m.feet.y, m.feet.z);
@@ -299,10 +460,17 @@ export class SquadManager {
     }
   }
 
-  issueOrder(order: SquadOrder, destination?: Vector3Like | null): void {
+  issueOrder(order: SquadOrder, destination?: Vector3Like | null, options?: SquadOrderOptions): void {
+    // Prefer a hostile the squad can actually see (lastTargetPos is the hostile's feet);
+    // fall back to the reported contact position when nothing is in sight.
+    const visibleTarget = this.members.find((u) => u.alive && u.targetId && u.lastTargetPos)?.lastTargetPos ?? null;
+    const target = visibleTarget ?? options?.target ?? this.knownContact ?? this.members.find((u) => u.lastTargetPos)?.lastTargetPos ?? null;
+    const side: FlankSide = options?.side ?? 'left';
+
     for (const m of this.members) {
       if (!m.alive) continue;
       m.burstLeft = 0;
+      m.burstSize = 0;
       m.path = [];
       m.pathIndex = 0;
       m.repathTimer = 0;
@@ -311,12 +479,18 @@ export class SquadManager {
       m.inCover = false;
       m.coverPos = null;
       m.searchTimer = 0;
+      m.role = 'none';
+      m.flankPos = null;
+      m.flankApproach = null;
+      m.suppressTimer = 0;
+      m.treatTargetId = null;
+      m.treatTimer = 0;
 
       if (order === 'move' && !destination) {
         m.order = 'hold';
         m.holdPos = { ...m.feet };
         m.destination = null;
-        m.status = ORDER_LABELS.hold;
+        m.status = SQUAD_COMMAND_LABELS.hold;
         continue;
       }
 
@@ -334,14 +508,83 @@ export class SquadManager {
       } else if (order === 'move') {
         m.destination = destination ? { ...destination } : null;
         m.holdPos = null;
-      } else if (order === 'engage') {
-        m.threatPos = this.knownContact ? { ...this.knownContact } : m.lastTargetPos ? { ...m.lastTargetPos } : null;
+      } else if (order === 'engage' || order === 'assault') {
+        m.threatPos = target ? { ...target } : m.lastTargetPos ? { ...m.lastTargetPos } : null;
         m.destination = null;
         m.holdPos = null;
         m.scanYaw = m.yaw;
+      } else if (order === 'suppress') {
+        m.holdPos = { ...m.feet };
+        m.destination = null;
+        m.threatPos = target ? { ...target } : null;
+        m.suppressTimer = ORDER_RULES.suppressDurationSec;
+        m.scanYaw = target ? Math.atan2(target.x - m.feet.x, target.z - m.feet.z) : m.yaw;
+      } else if (order === 'treat') {
+        const casualty = this.nearestCasualty(m);
+        m.treatTargetId = casualty ? casualty.id : null;
+        m.holdPos = null;
+        m.destination = null;
+        m.threatPos = null;
       }
-      m.status = ORDER_LABELS[order];
+      m.status = SQUAD_COMMAND_LABELS[order];
     }
+
+    if (order === 'flank' && target) {
+      const alive = this.members.filter((m) => m.alive);
+      const roles = assignFlankRoles(
+        alive.map((m) => ({ id: m.id, position: m.feet })),
+        target,
+        side,
+        {
+          angleDeg: ORDER_RULES.flankAngleDeg,
+          minDistanceM: ORDER_RULES.flankMinDistanceM,
+          maxDistanceM: ORDER_RULES.flankMaxDistanceM,
+        },
+      );
+      for (const m of alive) {
+        const role = roles.find((r) => r.id === m.id);
+        if (!role) continue;
+        m.role = role.role;
+        m.order = 'flank';
+        m.threatPos = { ...target };
+        m.holdPos = role.role === 'base' ? { ...m.feet } : null;
+        // Snap flank waypoints onto walkable nav cells so the path can actually reach them.
+        m.flankPos = role.flankPos ? (this.world.nav.nearestWalkable(role.flankPos, 8) ?? { ...role.flankPos }) : null;
+        m.flankApproach = role.approachPos ? (this.world.nav.nearestWalkable(role.approachPos, 8) ?? { ...role.approachPos }) : null;
+        if (m.flankApproach && m.flankPos && Math.hypot(m.flankApproach.x - m.flankPos.x, m.flankApproach.z - m.flankPos.z) < 3) {
+          m.flankApproach = null;
+        }
+        m.status = role.role === 'base' ? 'BASE OF FIRE' : `FLANKING ${side.toUpperCase()}`;
+      }
+    } else if (order === 'treat') {
+      for (const m of this.members) {
+        if (!m.alive) continue;
+        if (m.treatTargetId === m.id) {
+          m.holdPos = { ...m.feet };
+          m.status = 'WOUNDED';
+        } else if (m.treatTargetId) {
+          m.status = 'MOVING TO CASUALTY';
+        } else {
+          m.order = 'hold';
+          m.holdPos = { ...m.feet };
+          m.status = 'HOLDING';
+        }
+      }
+    }
+  }
+
+  private nearestCasualty(from: SquadMember): SquadMember | null {
+    let best: SquadMember | null = null;
+    let bestDist = Infinity;
+    for (const m of this.members) {
+      if (!m.alive || !hasAnyWound(m.wounds)) continue;
+      const dist = Math.hypot(m.feet.x - from.feet.x, m.feet.z - from.feet.z);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = m;
+      }
+    }
+    return best;
   }
 
   /** Nearby squad members react to loud noises by turning toward them. */
@@ -354,11 +597,20 @@ export class SquadManager {
     }
   }
 
-  takeDamage(id: string, amount: number): 'hit' | 'killed' | 'ignored' {
+  takeDamage(id: string, amount: number, zone?: WoundZone): 'hit' | 'killed' | 'ignored' {
     const m = this.members.find((u) => u.id === id);
     if (!m || !m.alive || amount <= 0) return 'ignored';
     m.hp -= amount;
+    // Wound model: a hit rolls a zone and adds a light/serious/critical wound.
+    const severity = severityForDamage(amount);
+    const hitZone = zone ?? rollZone();
+    if (hitZone && severity !== 'none') applyWound(m.wounds, hitZone, severity);
     if (m.hp > 0) return 'hit';
+    this.downMember(m);
+    return 'killed';
+  }
+
+  private downMember(m: SquadMember): void {
     m.hp = 0;
     m.alive = false;
     m.deathT = 0;
@@ -366,7 +618,6 @@ export class SquadManager {
     m.speedNow = 0;
     if (m.model.marker) m.model.marker.visible = false;
     this.pendingEvents.push({ type: 'down', memberId: m.id, name: m.name, position: { ...m.feet } });
-    return 'killed';
   }
 
   applyAreaDamage(position: Vector3Like, radius: number, damage: number): void {
@@ -385,7 +636,14 @@ export class SquadManager {
   // Frame update
   // -------------------------------------------------------------------------
 
-  update(dt: number, time: number, player: SquadPlayerView, hostileTargets: CombatTarget[]): void {
+  update(
+    dt: number,
+    time: number,
+    player: SquadPlayerView,
+    hostileTargets: CombatTarget[],
+    suppression?: (id: string) => SuppressionEffects,
+  ): void {
+    this.suppressionFor = suppression ?? (() => neutralSuppressionEffects());
     for (const m of this.members) {
       if (!m.alive) {
         this.updateDeath(m, dt);
@@ -394,9 +652,22 @@ export class SquadManager {
       m.speedNow = 0;
       m.forward.x = Math.sin(m.yaw);
       m.forward.z = Math.cos(m.yaw);
+      this.refreshCombatMods(m);
+
+      // Bleeding drains health every frame until treated.
+      const bleedPerSec = this.bleedRate(m.wounds) / 60;
+      if (bleedPerSec > 0) {
+        m.hp -= bleedPerSec * dt;
+        if (m.hp <= 0) {
+          this.downMember(m);
+          continue;
+        }
+      }
+
       m.reloadTimer = Math.max(0, m.reloadTimer - dt);
       m.fireTimer -= dt;
       m.calloutCooldown = Math.max(0, m.calloutCooldown - dt);
+      m.holdFireTimer = Math.max(0, m.holdFireTimer - dt);
 
       // --- perception ------------------------------------------------------
       const eye = { x: m.feet.x, y: m.feet.y + 1.58, z: m.feet.z };
@@ -446,6 +717,18 @@ export class SquadManager {
         case 'engage':
           this.engageBehavior(m, dt, time, visible);
           break;
+        case 'assault':
+          this.engageBehavior(m, dt, time, visible, 5.2, 12);
+          break;
+        case 'suppress':
+          this.suppressBehavior(m, dt, visible);
+          break;
+        case 'flank':
+          this.flankBehavior(m, dt, visible);
+          break;
+        case 'treat':
+          this.treatBehavior(m, dt);
+          break;
       }
 
       this.updateAnimation(m, dt, time);
@@ -479,7 +762,7 @@ export class SquadManager {
     }
 
     if (dSlot > 1.7) {
-      this.moveToward(m, slot, dSlot > 16 ? 6.3 : dSlot > 5 ? 4.9 : 3.7, dt);
+      this.moveToward(m, slot, this.moveSpeedOf(m, dSlot > 16 ? 6.3 : dSlot > 5 ? 4.9 : 3.7), dt);
       if (visible) {
         // Keep the rifle pointed at a target while catching up.
         m.yaw = turnYaw(m.yaw, Math.atan2(visible.feet.x - m.feet.x, visible.feet.z - m.feet.z), dt, 4);
@@ -503,7 +786,7 @@ export class SquadManager {
     if (m.holdPos) {
       const dist = Math.hypot(m.holdPos.x - m.feet.x, m.holdPos.z - m.feet.z);
       if (dist > 1.5) {
-        this.moveToward(m, m.holdPos, 4.2, dt);
+        this.moveToward(m, m.holdPos, this.moveSpeedOf(m, 4.2), dt);
         this.setStatus(m, 'MOVING');
         return;
       }
@@ -550,11 +833,11 @@ export class SquadManager {
       return;
     }
 
-    this.moveToward(m, m.destination, 4.8, dt);
+    this.moveToward(m, m.destination, this.moveSpeedOf(m, 4.8), dt);
     this.setStatus(m, 'MOVING');
   }
 
-  private engageBehavior(m: SquadMember, dt: number, time: number, visible: CombatTarget | null): void {
+  private engageBehavior(m: SquadMember, dt: number, time: number, visible: CombatTarget | null, baseSpeed = 4.9, searchTimeout = 7.5): void {
     if (visible) {
       m.searchTimer = 0;
 
@@ -569,7 +852,7 @@ export class SquadManager {
       }
 
       if (m.coverPos && !m.inCover) {
-        const arrived = this.moveToward(m, m.coverPos, 4.9, dt);
+        const arrived = this.moveToward(m, m.coverPos, this.moveSpeedOf(m, baseSpeed), dt);
         if (arrived || Math.hypot(m.coverPos.x - m.feet.x, m.coverPos.z - m.feet.z) < 1.2) {
           m.feet.x = m.coverPos.x;
           m.feet.z = m.coverPos.z;
@@ -592,7 +875,7 @@ export class SquadManager {
     if (goal) {
       const dist = Math.hypot(goal.x - m.feet.x, goal.z - m.feet.z);
       if (dist > 4.5) {
-        this.moveToward(m, goal, 4.3, dt);
+        this.moveToward(m, goal, this.moveSpeedOf(m, baseSpeed - 0.5), dt);
         m.scanYaw = Math.atan2(goal.x - m.feet.x, goal.z - m.feet.z);
         m.searchTimer = 0;
         this.setStatus(m, 'ADVANCING');
@@ -607,7 +890,7 @@ export class SquadManager {
     m.yaw = turnYaw(m.yaw, sweep, dt, 2.6);
     this.setStatus(m, 'SEARCHING');
 
-    if (m.searchTimer > 7.5) {
+    if (m.searchTimer > searchTimeout) {
       // Area is quiet: relax back to formation.
       m.order = 'follow';
       m.threatPos = null;
@@ -624,13 +907,219 @@ export class SquadManager {
     }
   }
 
-  private holdAndShoot(m: SquadMember, dt: number, target: CombatTarget): void {
-    m.yaw = turnYaw(m.yaw, Math.atan2(target.feet.x - m.feet.x, target.feet.z - m.feet.z), dt, 9);
+  /** Suppress order: hold in place and keep the target area under fire for a set time. */
+  private suppressBehavior(m: SquadMember, dt: number, visible: CombatTarget | null): void {
+    m.suppressTimer = Math.max(0, m.suppressTimer - dt);
+    const goal = m.threatPos ?? m.lastTargetPos ?? this.knownContact;
+    if (m.holdPos) {
+      const dist = Math.hypot(m.holdPos.x - m.feet.x, m.holdPos.z - m.feet.z);
+      if (dist > 1.6) {
+        this.moveToward(m, m.holdPos, this.moveSpeedOf(m, 4.4), dt);
+        this.setStatus(m, 'SUPPRESSING');
+        return;
+      }
+    }
+    if (visible) {
+      this.holdAndShoot(m, dt, visible, true);
+      this.setStatus(m, 'SUPPRESSING');
+    } else if (goal) {
+      // Area fire toward the last known position keeps heads down without a visual.
+      m.yaw = turnYaw(m.yaw, Math.atan2(goal.x - m.feet.x, goal.z - m.feet.z), dt, 8);
+      this.areaFire(m, goal);
+      this.setStatus(m, 'SUPPRESSING');
+    } else {
+      this.setStatus(m, 'HOLDING');
+    }
+    if (m.suppressTimer <= 0) {
+      m.order = 'hold';
+      m.holdPos = { ...m.feet };
+      m.lastTargetPos = null;
+      m.targetId = null;
+      m.targetMemory = 0;
+      this.setStatus(m, 'HOLDING');
+    }
+  }
+
+  /** Flank order: one base of fire holds and suppresses, the others move to a flank position. */
+  private flankBehavior(m: SquadMember, dt: number, visible: CombatTarget | null): void {
+    const goal = m.threatPos ?? this.knownContact ?? m.lastTargetPos;
+    if (!goal) {
+      m.order = 'hold';
+      m.holdPos = { ...m.feet };
+      this.setStatus(m, 'HOLDING');
+      return;
+    }
+
+    if (m.role === 'base') {
+      if (m.holdPos) {
+        const dist = Math.hypot(m.holdPos.x - m.feet.x, m.holdPos.z - m.feet.z);
+        if (dist > 1.8) {
+          this.moveToward(m, m.holdPos, this.moveSpeedOf(m, 4.4), dt);
+          this.setStatus(m, 'BASE OF FIRE');
+          return;
+        }
+      }
+      if (visible) {
+        this.holdAndShoot(m, dt, visible, true);
+      } else {
+        m.yaw = turnYaw(m.yaw, Math.atan2(goal.x - m.feet.x, goal.z - m.feet.z), dt, 8);
+        this.areaFire(m, goal);
+      }
+      this.setStatus(m, 'BASE OF FIRE');
+      return;
+    }
+
+    if (!m.flankPos) {
+      m.order = 'hold';
+      m.holdPos = { ...m.feet };
+      this.setStatus(m, 'HOLDING');
+      return;
+    }
+
+    const dFlank = Math.hypot(m.flankPos.x - m.feet.x, m.flankPos.z - m.feet.z);
+    if (dFlank > 3.0) {
+      // Move along the curved approach, then commit to the flank position.
+      if (m.flankApproach && Math.hypot(m.flankApproach.x - m.feet.x, m.flankApproach.z - m.feet.z) <= 2.2) {
+        m.flankApproach = null;
+      }
+      const waypoint = m.flankApproach ?? m.flankPos;
+      // Flankers keep moving; the base of fire (or the player) keeps the target pinned.
+      this.moveToward(m, waypoint, this.moveSpeedOf(m, 5.1), dt);
+      this.setStatus(m, 'FLANKING');
+      return;
+    }
+
+    // At the flank position: take nearby cover, then fire on the target.
+    if (visible) {
+      if (!m.coverPos) {
+        const cover = this.world.nav.findCover(m.feet, visible.feet, 6);
+        if (cover && Math.hypot(cover.x - m.feet.x, cover.z - m.feet.z) > 0.8) {
+          m.coverPos = cover;
+          m.inCover = false;
+        }
+      }
+      if (m.coverPos && !m.inCover) {
+        const arrived = this.moveToward(m, m.coverPos, this.moveSpeedOf(m, 4.6), dt);
+        if (arrived || Math.hypot(m.coverPos.x - m.feet.x, m.coverPos.z - m.feet.z) < 1.1) {
+          m.inCover = true;
+          m.path = [];
+        }
+        this.setStatus(m, 'FLANKING');
+        return;
+      }
+      this.flankFire(m, visible);
+      this.setStatus(m, 'FLANKING');
+    } else {
+      m.yaw = turnYaw(m.yaw, Math.atan2(goal.x - m.feet.x, goal.z - m.feet.z), dt, 6);
+      m.searchTimer += dt;
+      this.setStatus(m, 'FLANKING');
+      if (m.searchTimer > 14) {
+        m.order = 'hold';
+        m.holdPos = { ...m.feet };
+        m.flankPos = null;
+        m.flankApproach = null;
+        m.role = 'none';
+        m.searchTimer = 0;
+        this.setStatus(m, 'HOLDING');
+      }
+    }
+  }
+
+  private flankFire(m: SquadMember, target: CombatTarget): void {
+    m.yaw = turnYaw(m.yaw, Math.atan2(target.feet.x - m.feet.x, target.feet.z - m.feet.z), 0.016, 9);
     this.tryShoot(m, target);
+  }
+
+  /** Area fire at a position (no visual target). Rounds still suppress anyone near them. */
+  private areaFire(m: SquadMember, point: Vector3Like): void {
+    if (m.burstLeft <= 0) {
+      if (m.fireTimer > 0) return;
+      m.burstLeft = 4 + Math.floor(Math.random() * 3);
+      m.fireTimer = 0.06;
+      return;
+    }
+    if (m.fireTimer > 0) return;
+    const s = Math.sin(m.yaw);
+    const c = Math.cos(m.yaw);
+    const muzzle = {
+      x: m.feet.x + s * 0.6 + c * 0.2,
+      y: m.feet.y + 1.42,
+      z: m.feet.z + c * 0.6 - s * 0.2,
+    };
+    m.burstLeft--;
+    m.fireTimer = 0.08 + Math.random() * 0.03;
+    m.roundsLeft--;
+    if (m.roundsLeft <= 0) {
+      m.roundsLeft = 30;
+      m.reloadTimer = 2.4 * m.reloadMod;
+      m.burstLeft = 0;
+    }
+    const aim = {
+      x: point.x + (Math.random() - 0.5) * 3.2,
+      y: point.y + 1.1 + (Math.random() * 1.4 - 0.3),
+      z: point.z + (Math.random() - 0.5) * 3.2,
+    };
+    this.pendingEvents.push({ type: 'shot', memberId: m.id, from: muzzle, to: aim, hit: false, targetId: '' });
+  }
+
+  /** Treat order: go to the casualty, stop bleeding and heal the wound by one state. */
+  private treatBehavior(m: SquadMember, dt: number): void {
+    let casualty: SquadMember | null = this.members.find((u) => u.id === m.treatTargetId && u.alive && hasAnyWound(u.wounds)) ?? null;
+    if (!casualty) casualty = this.nearestCasualty(m);
+    if (!casualty) {
+      m.order = 'hold';
+      m.holdPos = { ...m.feet };
+      m.treatTimer = 0;
+      this.setStatus(m, 'HOLDING');
+      return;
+    }
+    m.treatTargetId = casualty.id;
+    if (casualty.id === m.id) {
+      // Self aid is slower but still stops the bleeding.
+      m.speedNow = 0;
+      this.setStatus(m, 'TREATING');
+      this.advanceTreatment(m, casualty, dt, 1.4);
+      return;
+    }
+    const dist = Math.hypot(casualty.feet.x - m.feet.x, casualty.feet.z - m.feet.z);
+    if (dist > 1.8) {
+      m.treatTimer = 0;
+      this.moveToward(m, casualty.feet, this.moveSpeedOf(m, 4.5), dt);
+      this.setStatus(m, 'MOVING TO CASUALTY');
+      return;
+    }
+    m.speedNow = 0;
+    m.path = [];
+    m.yaw = turnYaw(m.yaw, Math.atan2(casualty.feet.x - m.feet.x, casualty.feet.z - m.feet.z), dt, 6);
+    this.setStatus(m, 'TREATING');
+    this.advanceTreatment(m, casualty, dt, 1);
+  }
+
+  private advanceTreatment(medic: SquadMember, casualty: SquadMember, dt: number, speedMult: number): void {
+    const zone = pickTreatmentZone(casualty.wounds);
+    if (!zone) return;
+    const severity = casualty.wounds.zones[zone];
+    const total = severity === 'critical' ? 10 : severity === 'serious' ? 8 : 6;
+    medic.treatTimer += dt * speedMult * (medic.suppression > 0.6 ? 0.7 : 1);
+    if (medic.treatTimer < total) return;
+    medic.treatTimer = 0;
+    treatWound(casualty.wounds, zone, 'medkit');
+    casualty.hp = Math.min(casualty.maxHp, casualty.hp + 25);
+    if (!this.members.some((u) => u.alive && hasAnyWound(u.wounds))) {
+      medic.order = 'hold';
+      medic.holdPos = { ...medic.feet };
+      medic.treatTargetId = null;
+      this.setStatus(medic, 'HOLDING');
+    }
+  }
+
+  private holdAndShoot(m: SquadMember, dt: number, target: CombatTarget, suppressing = false): void {
+    m.yaw = turnYaw(m.yaw, Math.atan2(target.feet.x - m.feet.x, target.feet.z - m.feet.z), dt, 9);
+    this.tryShoot(m, target, suppressing);
     this.setStatus(m, 'CONTACT');
   }
 
-  private tryShoot(m: SquadMember, target: CombatTarget): void {
+  private tryShoot(m: SquadMember, target: CombatTarget, suppressing = false): void {
     if (m.reloadTimer > 0) return;
 
     const eye = { x: m.feet.x, y: m.feet.y + 1.58, z: m.feet.z };
@@ -639,7 +1128,7 @@ export class SquadManager {
     if (m.burstLeft <= 0) {
       if (m.fireTimer > 0) return;
       if (!this.world.perception.hasLineOfSight(eye, targetChest)) return;
-      m.burstLeft = 2 + Math.floor(Math.random() * 2);
+      m.burstLeft = suppressing ? 4 + Math.floor(Math.random() * 3) : 2 + Math.floor(Math.random() * 2);
       m.fireTimer = 0.06;
       return;
     }
@@ -659,11 +1148,12 @@ export class SquadManager {
     }
 
     m.burstLeft--;
-    m.fireTimer = 0.13 + Math.random() * 0.045;
+    m.fireTimer = (suppressing ? 0.08 + Math.random() * 0.03 : 0.13 + Math.random() * 0.045);
     m.roundsLeft--;
     if (m.roundsLeft <= 0) {
       m.roundsLeft = 30;
-      m.reloadTimer = 2.4;
+      // Reload time grows with arm wounds and suppression.
+      m.reloadTimer = 2.4 * m.reloadMod;
       m.burstLeft = 0;
     }
 
@@ -672,7 +1162,10 @@ export class SquadManager {
     if (m.speedNow > 0.5) hitChance *= 0.45;
     if (target.speed > 1.2) hitChance *= 0.82;
     if (target.sprinting) hitChance *= 0.85;
-    hitChance = clamp(hitChance, 0.05, 0.68);
+    // Wound aim penalty, suppression aim penalty, and spray-and-pray when suppressing.
+    hitChance *= m.aimMod * (suppressing ? 0.72 : 1);
+    if (m.role === 'base' || m.order === 'suppress') hitChance *= leanOutWindow(1, m.suppression);
+    hitChance = clamp(hitChance, 0.04, 0.68);
 
     const hit = Math.random() < hitChance;
     const headshot = hit && Math.random() < 0.07;

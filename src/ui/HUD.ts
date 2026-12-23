@@ -93,6 +93,7 @@ const TEMPLATE = /* html */ `
     <div id="hud-crosshair" class="hud-crosshair" aria-hidden="true"><i></i></div>
     <div id="hud-hitmarker" class="hud-hitmarker" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
     <div id="hud-damage" class="hud-damage" aria-hidden="true"></div>
+    <div id="hud-suppress" class="hud-suppress" aria-hidden="true"></div>
 
     <div id="hud-vehicle-prompt" class="hud-vehicle-prompt hidden">
       <span class="prompt-key">F</span>
@@ -115,13 +116,22 @@ const TEMPLATE = /* html */ `
           <div class="stamina-track"><i id="hud-stamina-fill"></i></div>
           <span id="hud-stamina-num" class="vital-num">100</span>
         </div>
+        <div id="hud-treat-row" class="stamina-row hidden">
+          <span class="vital-label">TREAT</span>
+          <div class="stamina-track treat-track"><i id="hud-treat-fill"></i></div>
+          <span id="hud-treat-num" class="vital-num">0%</span>
+        </div>
+        <div class="vital-row med-row">
+          <span id="hud-bleed" class="vital-label hud-bleed">NO WOUNDS</span>
+          <span id="hud-comms" class="vital-label">RADIO OK</span>
+        </div>
         <div class="vital-row med-row">
           <span class="vital-label">MEDKITS <b id="hud-medkits">2</b> // H</span>
           <span class="vital-label frag-label">FRAG <b id="hud-grenades">4</b> // G</span>
         </div>
         <div class="vital-row med-row">
           <span id="hud-squad" class="vital-label">BRAVO 3/3</span>
-          <span class="vital-label">I INVENTORY</span>
+          <span id="hud-load" class="vital-label">LOAD — KG</span>
         </div>
       </section>
 
@@ -157,10 +167,12 @@ const TEMPLATE = /* html */ `
           <div class="weapon-reload"><i id="hud-reload-fill"></i></div>
           <div id="hud-weapon-slots" class="weapon-slots"></div>
         </div>
-        <div class="hud-controls">LMB FIRE · RMB AIM · R RELOAD · B MODE · 1–5 WEAPONS · G FRAG · V VIEW<br />F VEHICLE · H MEDKIT · Q ORDERS/SEAT · TAB MAP · I INVENTORY · ESC PAUSE</div>
+        <div class="hud-controls">LMB FIRE · RMB AIM · R RELOAD · B MODE · 1–5 WEAPONS · G FRAG · V VIEW<br />F VEHICLE · H MEDKIT · Q ORDERS · TAB MAP · I INVENTORY · J CONTRACTS · L JOURNAL · ESC PAUSE</div>
       </section>
     </div>
 
+    <div id="hud-radio" class="hud-radio" aria-live="polite"></div>
+    <div id="hud-consequence" class="hud-consequence" role="status" data-tone="info"></div>
     <div id="hud-toast" class="hud-toast" role="status"></div>
   </div>
 
@@ -195,10 +207,15 @@ const TEMPLATE = /* html */ `
         <div><kbd>H</kbd><span>Medkit</span></div>
         <div><kbd>Tab</kbd><kbd>M</kbd><span>Tactical map</span></div>
         <div><kbd>I</kbd><span>Inventory</span></div>
+        <div><kbd>J</kbd><span>Contracts</span></div>
+        <div><kbd>L</kbd><span>Field journal</span></div>
         <div><kbd>Esc</kbd><span>Pause</span></div>
       </div>
 
       <div class="menu-actions">
+        <button id="btn-continue" class="btn btn-primary hidden" type="button">
+          <span class="btn-tag">↻</span><span id="btn-continue-label">CONTINUE OPERATION</span><span class="btn-arrow">→</span>
+        </button>
         <button id="btn-deploy" class="btn btn-primary" type="button">
           <span class="btn-tag">01</span><span id="btn-deploy-label">DEPLOY // VALLEY RELAY</span><span class="btn-arrow">→</span>
         </button>
@@ -230,10 +247,12 @@ const TEMPLATE = /* html */ `
       <p id="pause-reason" class="modal-copy">Take a breath. The valley will wait.</p>
       <div class="modal-actions">
         <button id="btn-resume" class="btn btn-primary" type="button"><span class="btn-tag">▶</span>RESUME OPERATION</button>
+        <button id="btn-save-pause" class="btn" type="button"><span class="btn-tag">▼</span>SAVE GAME</button>
         <button id="btn-restart-paused" class="btn" type="button">RESTART</button>
         <button id="btn-settings-pause" class="btn" type="button">SETTINGS</button>
         <button id="btn-main-menu" class="btn" type="button">MAIN MENU</button>
       </div>
+      <p id="pause-save-status" class="panel-note save-status"></p>
       <div class="keystrip">
         <span><kbd>WASD</kbd> MOVE</span>
         <span><kbd>SHIFT</kbd> SPRINT</span>
@@ -247,6 +266,8 @@ const TEMPLATE = /* html */ `
         <span><kbd>Q</kbd> ORDERS</span>
         <span><kbd>TAB</kbd> MAP</span>
         <span><kbd>I</kbd> INVENTORY</span>
+        <span><kbd>J</kbd> CONTRACTS</span>
+        <span><kbd>L</kbd> JOURNAL</span>
         <span><kbd>ESC</kbd> PAUSE</span>
       </div>
     </div>
@@ -332,6 +353,8 @@ const TEMPLATE = /* html */ `
         <div><span class="keys"><kbd>H</kbd></span><span>Use a medkit.</span></div>
         <div><span class="keys"><kbd>Tab</kbd><kbd>M</kbd><kbd>-</kbd><kbd>+</kbd></span><span>Tactical map (Tab: local zoom, M: overview). Minus / plus or the mouse wheel zooms.</span></div>
         <div><span class="keys"><kbd>I</kbd></span><span>Inventory: weapons, ammunition, medical supplies, grenades.</span></div>
+        <div><span class="keys"><kbd>J</kbd></span><span>Contract board: view offers and active contracts. Digits 1–4 accept an offer.</span></div>
+        <div><span class="keys"><kbd>L</kbd></span><span>Field journal: world events, sector control, loyalty and standing.</span></div>
         <div><span class="keys"><kbd>Esc</kbd></span><span>Pause menu (resume, restart, settings, main menu).</span></div>
       </div>
       <div class="modal-actions">
@@ -353,6 +376,8 @@ export class HUD {
   onRestart: () => void = () => {};
   onMainMenu: () => void = () => {};
   onSelectOperation: (id: string) => void = () => {};
+  onContinue: () => void = () => {};
+  onSave: () => void = () => {};
   onSettingsChange: (settings: PlayerSettings) => void = () => {};
   onPanelBack: () => void = () => {};
 
@@ -404,6 +429,15 @@ export class HUD {
     crosshair: HTMLElement;
     hitMarker: HTMLElement;
     damage: HTMLElement;
+    suppress: HTMLElement;
+    treatRow: HTMLElement;
+    treatFill: HTMLElement;
+    treatNum: HTMLElement;
+    bleed: HTMLElement;
+    comms: HTMLElement;
+    load: HTMLElement;
+    radioFeed: HTMLElement;
+    consequence: HTMLElement;
     prompt: HTMLElement;
     promptHint: HTMLElement;
     promptLabel: HTMLElement;
@@ -421,6 +455,9 @@ export class HUD {
     asideExfil: HTMLElement;
     asideNote: HTMLElement;
     deployLabel: HTMLElement;
+    btnContinue: HTMLButtonElement;
+    btnContinueLabel: HTMLElement;
+    pauseSaveStatus: HTMLElement;
     setSens: HTMLInputElement;
     setFov: HTMLInputElement;
     setVol: HTMLInputElement;
@@ -430,6 +467,10 @@ export class HUD {
   };
 
   private toastTimer: number | undefined;
+  private readonly radioItems: Array<{ id: number; sender: string; text: string; tone: string; timer: number }> = [];
+  private radioSeq = 0;
+  private readonly consequenceQueue: Array<{ text: string; tone: string }> = [];
+  private consequenceTimer: number | undefined;
   private hitMarkerTimer: number | undefined;
   private damageTimer: number | undefined;
   private promptVisible = false;
@@ -488,6 +529,15 @@ export class HUD {
       crosshair: el<HTMLElement>('hud-crosshair'),
       hitMarker: el<HTMLElement>('hud-hitmarker'),
       damage: el<HTMLElement>('hud-damage'),
+      suppress: el<HTMLElement>('hud-suppress'),
+      treatRow: el<HTMLElement>('hud-treat-row'),
+      treatFill: el<HTMLElement>('hud-treat-fill'),
+      treatNum: el<HTMLElement>('hud-treat-num'),
+      bleed: el<HTMLElement>('hud-bleed'),
+      comms: el<HTMLElement>('hud-comms'),
+      load: el<HTMLElement>('hud-load'),
+      radioFeed: el<HTMLElement>('hud-radio'),
+      consequence: el<HTMLElement>('hud-consequence'),
       prompt: el<HTMLElement>('hud-prompt'),
       promptHint: el<HTMLElement>('hud-prompt-hint'),
       promptLabel: el<HTMLElement>('hud-prompt-label'),
@@ -505,6 +555,9 @@ export class HUD {
       asideExfil: el<HTMLElement>('aside-exfil'),
       asideNote: el<HTMLElement>('aside-note'),
       deployLabel: el<HTMLElement>('btn-deploy-label'),
+      btnContinue: el<HTMLButtonElement>('btn-continue'),
+      btnContinueLabel: el<HTMLElement>('btn-continue-label'),
+      pauseSaveStatus: el<HTMLElement>('pause-save-status'),
       setSens: el<HTMLInputElement>('set-sens'),
       setFov: el<HTMLInputElement>('set-fov'),
       setVol: el<HTMLInputElement>('set-vol'),
@@ -515,6 +568,8 @@ export class HUD {
 
     // --- buttons -----------------------------------------------------------
     el<HTMLButtonElement>('btn-deploy').addEventListener('click', () => this.onDeploy());
+    el<HTMLButtonElement>('btn-continue').addEventListener('click', () => this.onContinue());
+    el<HTMLButtonElement>('btn-save-pause').addEventListener('click', () => this.onSave());
     el<HTMLButtonElement>('btn-resume').addEventListener('click', () => this.onResume());
     el<HTMLButtonElement>('btn-restart-paused').addEventListener('click', () => this.onRestart());
     el<HTMLButtonElement>('btn-restart-failed').addEventListener('click', () => this.onRestart());
@@ -563,6 +618,17 @@ export class HUD {
         this.onSelectOperation(id);
       });
     });
+  }
+
+  /** Shows or hides the Continue button on the start screen. */
+  setSaveAvailable(available: boolean, label = 'CONTINUE OPERATION'): void {
+    this.dom.btnContinue.classList.toggle('hidden', !available);
+    setText(this.dom.btnContinueLabel, label);
+  }
+
+  /** One-line save status in the pause menu (empty hides it). */
+  setSaveStatus(text: string): void {
+    setText(this.dom.pauseSaveStatus, text);
   }
 
   setBriefing(briefing: BriefingInfo): void {
@@ -764,6 +830,27 @@ export class HUD {
     setText(this.dom.grenades, String(snapshot.grenades));
     setText(this.dom.squad, `BRAVO ${snapshot.squadAlive}/${snapshot.squadTotal}`);
 
+    // --- M2: bleeding, treatment, comms, load and suppression --------------
+    const bleedRate = snapshot.bleedRate ?? 0;
+    const bleedLabel = snapshot.bleedLabel ?? '';
+    setText(
+      this.dom.bleed,
+      bleedRate > 0 ? `BLEEDING ${bleedRate.toFixed(1)}/MIN ${bleedLabel}` : bleedLabel ? `WOUNDED ${bleedLabel}` : 'NO WOUNDS',
+    );
+    this.dom.bleed.classList.toggle('is-bleeding', bleedRate > 0);
+    this.dom.bleed.classList.toggle('is-wounded', bleedRate <= 0 && bleedLabel !== '');
+    const treatment = clamp(snapshot.treatment ?? 0, 0, 1);
+    this.dom.treatRow.classList.toggle('hidden', treatment <= 0);
+    this.dom.treatFill.style.width = `${(treatment * 100).toFixed(1)}%`;
+    setText(this.dom.treatNum, `${Math.round(treatment * 100)}%`);
+    const comms = snapshot.comms ?? 'in_contact';
+    setText(this.dom.comms, comms === 'in_contact' ? 'RADIO OK' : 'NO CONTACT');
+    this.dom.comms.classList.toggle('is-lost', comms !== 'in_contact');
+    setText(this.dom.load, `LOAD ${(snapshot.loadKg ?? 0).toFixed(0)} KG ${(snapshot.loadBand ?? 'light').toUpperCase()}`);
+    const suppression = clamp(snapshot.suppression ?? 0, 0, 1);
+    this.dom.suppress.style.opacity = (suppression * 0.9).toFixed(2);
+    this.dom.hud.classList.toggle('is-pinned', suppression >= 0.85);
+
     // --- vehicle -----------------------------------------------------------
     const vehicle = snapshot.vehicle;
     this.dom.vehicle.classList.toggle('hidden', vehicle === null);
@@ -860,6 +947,74 @@ export class HUD {
     const progress = clamp(prompt.progress, 0, 1);
     this.dom.promptFill.style.width = `${(progress * 100).toFixed(1)}%`;
     this.dom.prompt.classList.toggle('is-active', progress > 0.01);
+  }
+
+  /** Adds a radio transmission to the on-screen feed (last 4, each for 9 s). */
+  radio(sender: string, text: string, tone: 'info' | 'success' | 'warn' = 'info'): void {
+    const id = ++this.radioSeq;
+    const item = { id, sender, text, tone, timer: 0 };
+    this.radioItems.push(item);
+    while (this.radioItems.length > 4) {
+      const dropped = this.radioItems.shift();
+      if (dropped) window.clearTimeout(dropped.timer);
+    }
+    item.timer = window.setTimeout(() => {
+      const index = this.radioItems.findIndex((entry) => entry.id === id);
+      if (index >= 0) this.radioItems.splice(index, 1);
+      this.renderRadio();
+    }, 9000);
+    this.renderRadio();
+  }
+
+  private renderRadio(): void {
+    this.dom.radioFeed.innerHTML = this.radioItems
+      .map(
+        (item) => `
+        <div class="hud-radio-item" data-tone="${item.tone}">
+          <span class="hud-radio-sender">${item.sender}</span>
+          <span class="hud-radio-text">${item.text}</span>
+        </div>`,
+      )
+      .join('');
+  }
+
+  /** Shows a short consequence banner; messages queue and each shows for 3.4 s. */
+  consequence(text: string, tone: 'info' | 'success' | 'warn' = 'info'): void {
+    this.consequenceQueue.push({ text, tone });
+    if (this.consequenceQueue.length > 4) this.consequenceQueue.shift();
+    if (this.consequenceTimer === undefined) this.showNextConsequence();
+  }
+
+  private showNextConsequence(): void {
+    const next = this.consequenceQueue.shift();
+    if (!next || this.dom.hud.classList.contains('hidden')) {
+      this.consequenceTimer = undefined;
+      return;
+    }
+    const node = this.dom.consequence;
+    node.textContent = next.text;
+    node.dataset.tone = next.tone;
+    node.classList.remove('show');
+    void node.offsetWidth;
+    node.classList.add('show');
+    this.consequenceTimer = window.setTimeout(() => {
+      node.classList.remove('show');
+      this.consequenceTimer = undefined;
+      if (this.consequenceQueue.length > 0) this.showNextConsequence();
+    }, 3400);
+  }
+
+  /** Clears the radio feed and consequence banner (new run / load). */
+  clearFeeds(): void {
+    for (const item of this.radioItems) window.clearTimeout(item.timer);
+    this.radioItems.length = 0;
+    this.consequenceQueue.length = 0;
+    if (this.consequenceTimer !== undefined) {
+      window.clearTimeout(this.consequenceTimer);
+      this.consequenceTimer = undefined;
+    }
+    this.dom.consequence.classList.remove('show');
+    this.renderRadio();
   }
 
   toast(message: string, tone: 'info' | 'success' | 'warn' = 'info'): void {

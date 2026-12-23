@@ -84,4 +84,10 @@ export class HealthSystem {
     this.health = this.maxHealth;
     this.medkits = this.startingMedkits;
   }
+
+  /** Save hook: restores health and carried medkits from a save file. */
+  restore(health: number, medkits: number): void {
+    if (Number.isFinite(health)) this.health = Math.min(this.maxHealth, Math.max(0, health));
+    if (Number.isFinite(medkits)) this.medkits = Math.min(this.maxMedkits, Math.max(0, Math.floor(medkits)));
+  }
 }

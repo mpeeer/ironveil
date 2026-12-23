@@ -181,6 +181,8 @@ interface VehicleRuntime {
   wheelAngle: number;
   landed: boolean;
   enemy: boolean;
+  /** Spawned at runtime (convoy escort); removed on reset instead of respawned. */
+  dynamic: boolean;
   startIndex: number;
   route: Array<{ x: number; z: number }>;
   routeIndex: number;
@@ -742,6 +744,15 @@ const BUILDERS: Record<VehicleKind, () => BuiltModel> = {
  * altitude control and landing. Each has health, seats, optional turret
  * weapons, engine/rotor audio hooks, and map markers.
  */
+export interface VehicleSaveState {
+  id: string;
+  x: number;
+  z: number;
+  yaw: number;
+  hp: number;
+  destroyed: boolean;
+}
+
 export class VehicleSystem {
   private readonly vehicles: VehicleRuntime[] = [];
   private activeId: string | null = null;
@@ -756,7 +767,7 @@ export class VehicleSystem {
   private readonly tmpDir = new THREE.Vector3();
 
   constructor(
-    scene: THREE.Scene,
+    private readonly scene: THREE.Scene,
     private readonly physics: Physics,
     environment: Environment,
   ) {
@@ -811,6 +822,7 @@ export class VehicleSystem {
         wheelAngle: 0,
         landed: true,
         enemy,
+        dynamic: false,
         startIndex: route.length > 0 ? (def.routeOffset ?? 0) % route.length : 0,
         route,
         routeIndex: route.length > 0 ? (def.routeOffset ?? 0) % route.length : 0,
@@ -1662,7 +1674,146 @@ export class VehicleSystem {
     return Math.abs(v.speed);
   }
 
+  /** Spawns a hostile convoy vehicle at runtime on a ground route. */
+  spawnEnemyVehicle(
+    id: string,
+    kind: VehicleKind,
+    x: number,
+    z: number,
+    yaw: number,
+    route: Array<{ x: number; z: number }>,
+    cruiseSpeed: number,
+    troops = 0,
+  ): boolean {
+    if (this.vehicles.some((v) => v.id === id)) return false;
+    const spec = VEHICLE_SPECS[kind];
+    const built = BUILDERS[kind]();
+    built.group.name = `vehicle-${id}`;
+    const y = this.heightAt(x, z);
+    built.group.position.set(x, y, z);
+    built.group.rotation.y = yaw;
+    this.scene.add(built.group);
+
+    for (let i = 0; i < built.materials.length; i++) {
+      const mapped = ENEMY_VEHICLE_COLORS[built.originalColors[i]];
+      if (mapped !== undefined) {
+        built.originalColors[i] = mapped;
+        built.materials[i].color.setHex(mapped);
+      }
+    }
+
+    const path = route.map((p) => ({ x: p.x, z: p.z }));
+    this.vehicles.push({
+      id,
+      spec,
+      group: built.group,
+      wheels: built.wheels,
+      turret: built.turret,
+      rotor: built.rotor,
+      tailRotor: built.tailRotor,
+      materials: built.materials,
+      originalColors: built.originalColors,
+      position: new THREE.Vector3(x, y, z),
+      yaw,
+      speed: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      hp: spec.hp,
+      destroyed: false,
+      occupied: false,
+      seatIndex: 0,
+      weaponAmmo: spec.seats.map((seat) => seat.weapon?.ammo ?? 0),
+      fireCooldown: 0,
+      spawn: { x, z, yaw },
+      wheelAngle: 0,
+      landed: true,
+      enemy: true,
+      dynamic: true,
+      startIndex: 0,
+      route: path,
+      routeIndex: 0,
+      cruise: cruiseSpeed,
+      troops,
+      aiState: 'patrol',
+      alertTimer: 0,
+      targetId: null,
+      targetEye: null,
+      targetFeet: null,
+      turretYaw: yaw,
+      burstLeft: 0,
+      burstTimer: 0,
+      reloadTimer: 0,
+      enemyAmmo: 120,
+      deployed: false,
+      stuckTimer: 0,
+    });
+    return true;
+  }
+
+  /** Removes a runtime-spawned vehicle (or any vehicle by id) from the world. */
+  removeVehicle(id: string): void {
+    const index = this.vehicles.findIndex((v) => v.id === id);
+    if (index < 0) return;
+    const v = this.vehicles[index];
+    if (this.activeId === v.id) {
+      this.activeId = null;
+      this.activeSeat = 0;
+    }
+    this.scene.remove(v.group);
+    v.group.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry.dispose();
+    });
+    for (const material of v.materials) material.dispose();
+    this.vehicles.splice(index, 1);
+  }
+
+  private removeDynamicVehicles(): void {
+    for (const v of this.vehicles.filter((item) => item.dynamic)) this.removeVehicle(v.id);
+  }
+
+  /** Save hook: hull state and world pose for every non-convoy vehicle. */
+  getSaveState(): VehicleSaveState[] {
+    return this.vehicles.filter((v) => !v.dynamic).map((v) => ({
+      id: v.id,
+      x: v.position.x,
+      z: v.position.z,
+      yaw: v.yaw,
+      hp: v.hp,
+      destroyed: v.destroyed,
+    }));
+  }
+
+  /** Save hook: restores hull state and pose after a reset. */
+  applySaveState(states: VehicleSaveState[]): void {
+    for (const saved of states) {
+      const v = this.vehicles.find((item) => item.id === saved.id);
+      if (!v) continue;
+      if (!Number.isFinite(saved.x) || !Number.isFinite(saved.z)) continue;
+      const x = clamp(saved.x, -92, 92);
+      const z = clamp(saved.z, -92, 92);
+      const ground = this.heightAt(x, z);
+      v.position.set(x, ground, z);
+      v.yaw = Number.isFinite(saved.yaw) ? saved.yaw : v.spawn.yaw;
+      v.turretYaw = v.yaw;
+      v.hp = Math.min(v.spec.hp, Math.max(0, saved.hp));
+      if (saved.destroyed) {
+        v.destroyed = true;
+        v.hp = 0;
+        v.speed = 0;
+        for (let i = 0; i < v.materials.length; i++) v.materials[i].color.setHex(COLORS.wreck);
+        v.group.rotation.z += 0.06;
+      } else {
+        v.destroyed = false;
+      }
+      v.group.position.copy(v.position);
+      v.group.rotation.set(0, v.yaw, v.destroyed ? 0.06 : 0);
+    }
+  }
+
   reset(): void {
+    this.removeDynamicVehicles();
     this.activeId = null;
     this.activeSeat = 0;
     this.lastEjection = null;

@@ -1583,6 +1583,29 @@ kbd {
   white-space: nowrap;
 }
 
+.map-journal {
+  padding: 6px 9px;
+  border-left: 2px solid var(--amber);
+  background: rgba(7, 11, 12, 0.6);
+  font-family: var(--f-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  color: #d5cfc0;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lg-convoy {
+  background: #ff6a4d;
+  transform: rotate(45deg);
+}
+
+.lg-node {
+  border: 2px solid #c9c2a8;
+}
+
 /* ------------------------------------------------------------------------- */
 /* Squad command menu                                                        */
 /* ------------------------------------------------------------------------- */
@@ -1683,6 +1706,76 @@ kbd {
   margin-top: 10px;
   padding-top: 9px;
   border-top: 1px solid rgba(236, 229, 212, 0.12);
+}
+
+/* Contract board (M3) */
+.contract-panel {
+  width: 372px;
+}
+
+.contract-section {
+  margin-bottom: 10px;
+}
+
+.contract-label {
+  margin-bottom: 5px;
+  font-family: var(--f-mono);
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  color: var(--muted);
+}
+
+.contract-card {
+  width: 100%;
+  align-items: flex-start;
+}
+
+.contract-card span {
+  gap: 3px;
+}
+
+.contract-card em.contract-state {
+  color: var(--amber);
+  letter-spacing: 0.08em;
+}
+
+.contract-card em.contract-reward {
+  color: var(--green);
+}
+
+.contract-card.is-locked em.contract-state {
+  color: var(--red);
+}
+
+.contract-card.is-hurt em.contract-state {
+  color: var(--red);
+}
+
+.contract-empty {
+  padding: 6px 8px;
+  border: 1px dashed rgba(236, 229, 212, 0.14);
+  font-family: var(--f-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.contract-standing {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(236, 229, 212, 0.12);
+  font-family: var(--f-mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  color: var(--green);
+}
+
+.contract-foot {
+  margin-top: 6px;
+  font-family: var(--f-mono);
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  color: var(--muted);
 }
 
 .cmd-member {
@@ -1812,10 +1905,17 @@ kbd {
   max-width: 600px;
 }
 
-.menu-actions #btn-deploy {
+.menu-actions #btn-deploy,
+.menu-actions #btn-continue {
   flex: 1 1 100%;
   min-width: 0;
   min-height: 50px;
+}
+
+.save-status {
+  margin: 14px 0 0;
+  min-height: 16px;
+  color: var(--green);
 }
 
 .menu-actions .btn:not(#btn-deploy) {
@@ -2463,3 +2563,215 @@ kbd {
   }
 }
 
+
+/* --- M2: combat condition HUD ------------------------------------------- */
+.hud-suppress {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(4, 7, 8, 0) 38%, rgba(4, 7, 8, 0.82) 100%);
+  transition: opacity 0.18s linear;
+}
+
+.hud.is-pinned .hud-suppress {
+  box-shadow: inset 0 0 0 1px rgba(242, 165, 65, 0.22);
+}
+
+.hud-bleed.is-bleeding {
+  color: var(--red);
+  animation: bleedpulse 1.1s ease-in-out infinite;
+}
+
+.hud-bleed.is-wounded {
+  color: var(--amber);
+}
+
+.vital-label.is-lost {
+  color: var(--red);
+}
+
+.stamina-track.treat-track i {
+  background: linear-gradient(90deg, #7fe0b0, #d7e4c4);
+}
+
+@keyframes bleedpulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+/* ------------------------------------------------------------------------- */
+/* M5 slice polish: radio feed, consequence banner, field journal            */
+/* ------------------------------------------------------------------------- */
+
+.hud-radio {
+  position: absolute;
+  left: clamp(18px, 2.6vw, 38px);
+  top: clamp(208px, 26vh, 290px);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: min(340px, 32vw);
+  pointer-events: none;
+}
+
+.hud-radio-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 9px 6px;
+  border-left: 2px solid var(--amber);
+  background: rgba(6, 10, 11, 0.78);
+  animation: radio-in 0.22s ease-out;
+}
+
+.hud-radio-item[data-tone='success'] {
+  border-left-color: var(--green);
+}
+
+.hud-radio-item[data-tone='warn'] {
+  border-left-color: var(--red);
+}
+
+.hud-radio-sender {
+  font-family: var(--f-mono);
+  font-size: 8px;
+  letter-spacing: 0.16em;
+  color: var(--amber);
+}
+
+.hud-radio-item[data-tone='success'] .hud-radio-sender {
+  color: var(--green);
+}
+
+.hud-radio-item[data-tone='warn'] .hud-radio-sender {
+  color: #ff8a5c;
+}
+
+.hud-radio-text {
+  font-family: var(--f-mono);
+  font-size: 9px;
+  line-height: 1.45;
+  letter-spacing: 0.04em;
+  color: var(--sand-dim);
+}
+
+@keyframes radio-in {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.hud-consequence {
+  position: absolute;
+  left: 50%;
+  top: clamp(92px, 11vh, 122px);
+  max-width: min(720px, 82vw);
+  padding: 9px 20px;
+  border: 1px solid rgba(236, 229, 212, 0.2);
+  border-left: 3px solid var(--amber);
+  background: rgba(6, 10, 11, 0.9);
+  color: #f5efe0;
+  font-family: var(--f-display);
+  font-size: clamp(17px, 1.7vw, 22px);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-transform: uppercase;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -10px);
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s ease;
+}
+
+.hud-consequence.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.hud-consequence[data-tone='success'] {
+  border-left-color: var(--green);
+  color: #d9f2cf;
+}
+
+.hud-consequence[data-tone='warn'] {
+  border-left-color: var(--red);
+  color: #ffd4c6;
+}
+
+.journal-panel {
+  width: min(430px, calc(100vw - 36px));
+}
+
+.journal-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 9px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(236, 229, 212, 0.12);
+}
+
+.journal-summary-row {
+  font-family: var(--f-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.07em;
+  color: var(--sand-dim);
+}
+
+.journal-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: min(46vh, 380px);
+  margin-bottom: 8px;
+  padding-right: 4px;
+  overflow-y: auto;
+}
+
+.journal-entry {
+  padding: 7px 9px;
+  border: 1px solid rgba(236, 229, 212, 0.1);
+  background: rgba(236, 229, 212, 0.03);
+}
+
+.journal-entry-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: var(--f-mono);
+  font-size: 8px;
+  letter-spacing: 0.12em;
+  color: var(--amber);
+}
+
+.journal-entry-head em {
+  font-style: normal;
+  color: var(--muted);
+}
+
+.journal-entry p {
+  margin: 4px 0 0;
+  font-family: var(--f-mono);
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: var(--sand-dim);
+}
+
+@media (max-width: 860px) {
+  .hud-radio {
+    display: none;
+  }
+}

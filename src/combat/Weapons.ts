@@ -149,6 +149,16 @@ export interface ShotRequest {
   spec: WeaponSpec;
 }
 
+export interface WeaponSaveState {
+  equippedSlot: number;
+  slots: Array<{
+    id: string;
+    ammoInMag: number;
+    reserve: number;
+    fireModeIndex: number;
+  }>;
+}
+
 export interface WeaponIntent {
   origin: Vector3Like;
   forward: Vector3Like;
@@ -156,6 +166,10 @@ export interface WeaponIntent {
   triggerPressed: boolean;
   aimHeld: boolean;
   reloadPressed: boolean;
+  /** M2: cone-of-fire multiplier from wounds, suppression, stamina and load (1 = default). */
+  spreadMod?: number;
+  /** M2: reload time multiplier from wounds, suppression and stamina (1 = default). */
+  reloadMod?: number;
   fireModePressed: boolean;
   switchTo: number | null;
   stance: Stance;
@@ -177,6 +191,7 @@ export interface WeaponUpdate {
 
 export interface InventoryWeaponView {
   slot: number;
+  id: string;
   name: string;
   shortName: string;
   caliber: string;
@@ -352,6 +367,8 @@ export class WeaponSystem {
   private raiseTimer = 0;
   private reloadTimer = -1;
   private reloadTotal = 0;
+  private spreadModifier = 1;
+  private reloadModifier = 1;
   private adsBlend = 0;
   private sprintT = 0;
   private bloom = 0;
@@ -424,6 +441,16 @@ export class WeaponSystem {
     return this.spreadDeg;
   }
 
+  /** M2 debug view: current cone-of-fire multiplier (higher = less accurate). */
+  get accuracySpreadMod(): number {
+    return this.spreadModifier;
+  }
+
+  /** M2 debug view: current reload time multiplier (higher = slower). */
+  get reloadTimeMod(): number {
+    return this.reloadModifier;
+  }
+
   /** True while the sights are up, used by the HUD reticle and third-person aiming. */
   get adsActive(): boolean {
     return this.adsBlend > 0.55;
@@ -439,6 +466,7 @@ export class WeaponSystem {
   getInventory(): InventoryWeaponView[] {
     return this.runtimes.map((runtime, slot) => ({
       slot,
+      id: runtime.spec.id,
       name: runtime.spec.name,
       shortName: runtime.spec.shortName,
       caliber: runtime.spec.caliber,
@@ -499,6 +527,41 @@ export class WeaponSystem {
     this.updateViewModel(0, 0, 0, 0);
   }
 
+  /** Save hook: per-slot magazine, reserve, fire mode and equipped slot. */
+  getSaveState(): WeaponSaveState {
+    return {
+      equippedSlot: this.equippedIndex,
+      slots: this.runtimes.map((runtime) => ({
+        id: runtime.spec.id,
+        ammoInMag: runtime.ammoInMag,
+        reserve: runtime.reserve,
+        fireModeIndex: runtime.fireModeIndex,
+      })),
+    };
+  }
+
+  /** Save hook: restores per-slot ammo and fire modes, clamped to valid ranges. */
+  applySaveState(state: WeaponSaveState): void {
+    for (const saved of state.slots) {
+      const runtime = this.runtimes.find((item) => item.spec.id === saved.id);
+      if (!runtime) continue;
+      const mag = Number.isFinite(saved.ammoInMag) ? Math.floor(saved.ammoInMag) : runtime.spec.magazineSize;
+      const reserve = Number.isFinite(saved.reserve) ? Math.floor(saved.reserve) : runtime.spec.reserveAmmo;
+      runtime.ammoInMag = Math.min(runtime.spec.magazineSize, Math.max(0, mag));
+      runtime.reserve = Math.max(0, reserve);
+      const modes = runtime.spec.fireModes.length;
+      const mode = Number.isFinite(saved.fireModeIndex) ? Math.floor(saved.fireModeIndex) : 0;
+      runtime.fireModeIndex = ((mode % modes) + modes) % modes;
+    }
+    const slot = Number.isFinite(state.equippedSlot) ? Math.floor(state.equippedSlot) : 0;
+    this.equippedIndex = Math.min(this.runtimes.length - 1, Math.max(0, slot));
+    this.reloadTimer = -1;
+    this.reloadTotal = 0;
+    this.adsBlend = 0;
+    this.spreadDeg = this.equipped.spreadHip;
+    this.applyModelVisibility();
+  }
+
   /** Supply cache effect: top up every magazine and the reserve. */
   refill(): void {
     for (const runtime of this.runtimes) {
@@ -518,6 +581,8 @@ export class WeaponSystem {
   }
 
   update(dt: number, intent: WeaponIntent): WeaponUpdate {
+    this.spreadModifier = intent.spreadMod !== undefined && intent.spreadMod > 0 ? intent.spreadMod : 1;
+    this.reloadModifier = intent.reloadMod !== undefined && intent.reloadMod > 0 ? intent.reloadMod : 1;
     const result: WeaponUpdate = {
       shots: [],
       recoilPitch: 0,
@@ -613,15 +678,15 @@ export class WeaponSystem {
     const stanceSpread = intent.stance === 'prone' ? 0.55 : intent.stance === 'crouch' ? 0.82 : 1;
     const moveSpread = intent.moving ? (intent.sprinting ? 2.3 : 1.35) : 1;
     const airSpread = intent.grounded ? 1 : 1.9;
-    this.spreadDeg = baseSpread * stanceSpread * moveSpread * airSpread + this.bloom * (1 - 0.45 * this.adsBlend);
+    this.spreadDeg = (baseSpread * stanceSpread * moveSpread * airSpread + this.bloom * (1 - 0.45 * this.adsBlend)) * this.spreadModifier;
 
     this.updateViewModel(dt, intent.moving ? 1 : 0, intent.sprinting ? 1 : 0, this.reloadProgress);
     return result;
   }
 
   private startReload(runtime: WeaponRuntime): void {
-    this.reloadTimer = runtime.spec.reloadTime;
-    this.reloadTotal = runtime.spec.reloadTime;
+    this.reloadTimer = runtime.spec.reloadTime * this.reloadModifier;
+    this.reloadTotal = this.reloadTimer;
   }
 
   private makeShot(intent: WeaponIntent, spec: WeaponSpec): ShotRequest {

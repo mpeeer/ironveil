@@ -31,6 +31,28 @@ export interface MapVehicle {
   enemy: boolean;
 }
 
+export interface MapConvoy {
+  x: number;
+  z: number;
+  yaw: number;
+  label: string;
+  cargo: string;
+  owner: 'halcyon' | 'cinder' | 'other';
+  live: boolean;
+}
+
+export interface MapNode {
+  x: number;
+  z: number;
+  name: string;
+  kind: string;
+  owner: 'halcyon' | 'cinder' | 'other';
+  /** Empty when intel is below the stock-reveal band. */
+  stock: string;
+  /** M3: enemy garrison count, shown at intel 40+; empty below that band. */
+  garrison?: string;
+}
+
 export interface MapState {
   playerX: number;
   playerZ: number;
@@ -42,6 +64,12 @@ export interface MapState {
   elapsed: number;
   waypoint: { x: number; z: number } | null;
   vehicles: MapVehicle[];
+  /** Supply nodes revealed under intel limits. */
+  nodes: MapNode[];
+  /** Convoys revealed under intel limits. */
+  convoys: MapConvoy[];
+  /** Latest journal entries (oldest first), shown as a signal log. */
+  journal: string[];
   cursor: { x: number; z: number };
   /** 1 = full map, up to 3 = zoomed in on the player. */
   zoom: number;
@@ -121,6 +149,7 @@ export class TacticalMap {
   private readonly zoomLabel: HTMLElement;
   private readonly cursorLabel: HTMLElement;
   private readonly wpLabel: HTMLElement;
+  private readonly journalLabel: HTMLElement;
   private open = false;
   private readonly heightAt: (x: number, z: number) => number;
 
@@ -151,6 +180,7 @@ export class TacticalMap {
               <span>HOSTILES <b id="map-contact-count">0</b></span>
             </div>
           </div>
+          <div id="map-journal" class="map-journal">SIGNAL LOG // NO REPORTS</div>
           <footer class="map-foot">
             <div class="map-legend">
               <span><i class="lg lg-you"></i>YOU</span>
@@ -159,6 +189,8 @@ export class TacticalMap {
               <span><i class="lg lg-obj"></i>OBJECTIVE</span>
               <span><i class="lg lg-vehicle"></i>VEHICLE</span>
               <span><i class="lg lg-wp"></i>WAYPOINT</span>
+              <span><i class="lg lg-convoy"></i>CONVOY</span>
+              <span><i class="lg lg-node"></i>SUPPLY</span>
             </div>
             <div class="map-hint">MOVE MOUSE CURSOR · <kbd>LMB</kbd> WAYPOINT · WHEEL / <kbd>-</kbd><kbd>+</kbd> ZOOM · <kbd>TAB</kbd> CLOSE</div>
           </footer>
@@ -179,6 +211,7 @@ export class TacticalMap {
     this.zoomLabel = node.querySelector('#map-zoom') as HTMLElement;
     this.cursorLabel = node.querySelector('#map-cursor-grid') as HTMLElement;
     this.wpLabel = node.querySelector('#map-wp-grid') as HTMLElement;
+    this.journalLabel = node.querySelector('#map-journal') as HTMLElement;
 
     this.base = document.createElement('canvas');
     this.base.width = CANVAS_W;
@@ -489,6 +522,58 @@ export class TacticalMap {
       ctx.fillText('OBJECTIVE', ox, oy + 24 * k);
     }
 
+    // Supply nodes (revealed under intel limits).
+    for (const n of state.nodes) {
+      const x = this.mapX(n.x);
+      const y = this.mapY(n.z);
+      const color = n.owner === 'halcyon' ? COLORS.friend : n.owner === 'cinder' ? COLORS.hostile : '#c9c2a8';
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2 * k;
+      ctx.strokeRect(x - 6 * k, y - 6 * k, 12 * k, 12 * k);
+      ctx.fillStyle = 'rgba(10, 14, 14, 0.5)';
+      ctx.fillRect(x - 6 * k, y - 6 * k, 12 * k, 12 * k);
+      ctx.restore();
+      ctx.fillStyle = color;
+      ctx.font = font(11, 600, 'display');
+      ctx.textAlign = 'center';
+      ctx.fillText(n.name.toUpperCase(), x, y - 14 * k);
+      if (n.stock) {
+        ctx.fillStyle = 'rgba(236, 229, 212, 0.72)';
+        ctx.font = font(9.5, 500, 'mono');
+        ctx.fillText(n.stock, x, y + 17 * k);
+      }
+      if (n.garrison) {
+        ctx.fillStyle = 'rgba(255, 138, 92, 0.85)';
+        ctx.font = font(9.5, 500, 'mono');
+        ctx.fillText(n.garrison, x, y + (n.stock ? 28 : 17) * k);
+      }
+    }
+
+    // Convoys (revealed under intel limits).
+    for (const c of state.convoys) {
+      const x = this.mapX(c.x);
+      const y = this.mapY(c.z);
+      const color = c.owner === 'halcyon' ? COLORS.friend : c.owner === 'cinder' ? COLORS.hostile : COLORS.vehicle;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = color;
+      const s = 6.5 * k;
+      ctx.fillRect(-s, -s, s * 2, s * 2);
+      ctx.strokeStyle = 'rgba(7, 11, 12, 0.9)';
+      ctx.lineWidth = 2 * k;
+      ctx.strokeRect(-s, -s, s * 2, s * 2);
+      ctx.restore();
+      ctx.fillStyle = color;
+      ctx.font = font(11, 600, 'display');
+      ctx.textAlign = 'center';
+      ctx.fillText(`CONVOY · ${c.label.toUpperCase()}`, x, y - 16 * k);
+      ctx.fillStyle = 'rgba(236, 229, 212, 0.75)';
+      ctx.font = font(9.5, 500, 'mono');
+      ctx.fillText(`${c.cargo}${c.live ? ' · LIVE' : ''}`, x, y + 18 * k);
+    }
+
     // Vehicles: rotated hull outline with a class letter.
     for (const v of state.vehicles) {
       const x = this.mapX(v.x);
@@ -656,5 +741,8 @@ export class TacticalMap {
     if (this.cursorLabel.textContent !== cursorText) this.cursorLabel.textContent = cursorText;
     const wpText = state.waypoint ? gridRef(state.waypoint.x, state.waypoint.z) : '—';
     if (this.wpLabel.textContent !== wpText) this.wpLabel.textContent = wpText;
+    const latest = state.journal.length > 0 ? state.journal[state.journal.length - 1] : 'NO REPORTS';
+    const journalText = `SIGNAL LOG // ${latest}`;
+    if (this.journalLabel.textContent !== journalText) this.journalLabel.textContent = journalText;
   }
 }

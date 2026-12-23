@@ -1,0 +1,77 @@
+{
+  "region": "duskwatch",
+  "loyalty": {
+    "collateralPenalty": 8,
+    "convoyAmbushBonus": 3,
+    "defenceBonus": 5,
+    "contractCompleteBonus": 4,
+    "contractFailPenalty": 6,
+    "min": 0,
+    "max": 100
+  },
+  "sectors": [
+    {
+      "id": "duskwatch:home",
+      "region": "duskwatch",
+      "name": "Duskwatch Base",
+      "grid": [1, 2],
+      "biome": "valley",
+      "bounds": { "minX": -58, "maxX": 58, "minZ": 20, "maxZ": 82 },
+      "center": [0, 51],
+      "coverDensity": 0.4,
+      "roads": ["road_valley"],
+      "sites": ["site_home", "site_town_1", "site_fob_a"],
+      "initial": {
+        "control": "halcyon",
+        "controlStrength": 0.9,
+        "loyalty": 68,
+        "unrest": 0.05,
+        "intel": { "halcyon": 60, "cinder": 20, "saltworks": 10, "neutral": 0 },
+        "garrison": { "halcyon": 8, "cinder": 0 },
+        "alert": 0.1
+      }
+    },
+    {
+      "id": "duskwatch:north_road",
+      "region": "duskwatch",
+      "name": "North Road",
+      "grid": [1, 1],
+      "biome": "valley",
+      "bounds": { "minX": -58, "maxX": 58, "minZ": -6, "maxZ": 20 },
+      "center": [0, 7],
+      "coverDensity": 0.45,
+      "roads": ["road_valley"],
+      "sites": ["site_cache_1", "site_source_1"],
+      "initial": {
+        "control": "neutral",
+        "controlStrength": 0.3,
+        "loyalty": 45,
+        "unrest": 0.25,
+        "intel": { "halcyon": 25, "cinder": 35, "saltworks": 20, "neutral": 0 },
+        "garrison": { "halcyon": 0, "cinder": 2 },
+        "alert": 0.3
+      }
+    },
+    {
+      "id": "duskwatch:k7",
+      "region": "duskwatch",
+      "name": "Relay Station K-7",
+      "grid": [1, 0],
+      "biome": "valley",
+      "bounds": { "minX": -58, "maxX": 58, "minZ": -56, "maxZ": -6 },
+      "center": [0, -31],
+      "coverDensity": 0.5,
+      "roads": ["road_valley"],
+      "sites": ["site_k7", "site_helipad"],
+      "initial": {
+        "control": "cinder",
+        "controlStrength": 0.7,
+        "loyalty": 38,
+        "unrest": 0.2,
+        "intel": { "halcyon": 15, "cinder": 55, "saltworks": 20, "neutral": 0 },
+        "garrison": { "halcyon": 0, "cinder": 6 },
+        "alert": 0.4
+      }
+    }
+  ]
+}

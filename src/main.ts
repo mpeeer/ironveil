@@ -12,12 +12,66 @@ import { Renderer } from './core/Renderer';
 import { HUD, type BriefingInfo, type OperationCard } from './ui/HUD';
 import { CommandMenu } from './ui/CommandMenu';
 import { InventoryPanel, type InventoryState } from './ui/Inventory';
-import { TacticalMap, MAP_BOUNDS, MAP_CANVAS, type MapPlace, type MapState } from './ui/TacticalMap';
+import {
+  TacticalMap,
+  MAP_BOUNDS,
+  MAP_CANVAS,
+  type MapConvoy,
+  type MapNode,
+  type MapPlace,
+  type MapState,
+} from './ui/TacticalMap';
 import { Environment } from './world/Environment';
 import { MissionManager } from './world/MissionManager';
-import { BallisticsSystem, type ImpactEvent, type HitTarget } from './combat/Ballistics';
+import { Streaming } from './campaign/Streaming';
+import { generateWorld, type WorldModel } from './campaign/WorldGen';
+import { IntelSystem } from './intel/IntelSystem';
+import {
+  CampaignDirector,
+  type BattleForce,
+  type DirectorContext,
+  type DirectorEvent,
+  type OrderTarget,
+} from './campaign/CampaignDirector';
+import {
+  ContractBoard,
+  applyContractEffects,
+  type BoardContext,
+  type BoardEvent,
+  type Contract,
+  type ContractEffectDeps,
+} from './campaign/ContractBoard';
+import { ContractPanel, type ContractPanelState } from './ui/ContractPanel';
+import { JournalPanel, type JournalPanelState } from './ui/JournalPanel';
+import { runCalibration, type CalibrationResult, type LiveBattleOptions } from './combat/BattleCalibration';
+import { FobSystem, type FobEvent, type FobPrompt } from './logistics/FobSystem';
+import { applyLoyaltyDelta } from './campaign/Loyalty';
+import { SaveStore } from './save/SaveStore';
+import { SAVE_VERSION, type SaveData, type SaveJournalEntry } from './save/SaveSchema';
+import { ConvoySystem, type ConvoyEvent } from './logistics/ConvoySystem';
+import { RESOURCE_KINDS } from './logistics/SupplyGraph';
+import { BallisticsSystem, pointSegmentDistance, type ImpactEvent, type HitTarget } from './combat/Ballistics';
 import { WeaponSystem, WEAPON_SLOT_LABELS, type ShotRequest } from './combat/Weapons';
 import { HealthSystem } from './combat/HealthSystem';
+import {
+  WoundSystem,
+  WOUND_CONFIG,
+  aidStationTreat,
+  pickTreatmentZone,
+  zoneLabel,
+  type WoundTick,
+  type WoundZone,
+} from './combat/Wounds';
+import { SuppressionSystem, SUPPRESSION_CONFIG } from './combat/Suppression';
+import { CommsSystem, type CommsContext } from './combat/Comms';
+import {
+  SQUAD_COMMAND_TOASTS,
+  validateOrder,
+  type FlankSide,
+  type OrderValidationContext,
+  type SquadOrderRequest,
+} from './combat/SquadCommands';
+import { loadSummary, staminaAimMod, staminaReloadMult, staminaTreatmentMult } from './combat/Stamina';
 import { EnemyManager, createSoldierModel, type AIWorld, type CombatTarget, type EnemyEvent, type SoldierModel, type SoldierPalette } from './ai/EnemyAI';
 import { NavMeshRuntime, PerceptionSystem } from './ai/Perception';
 import { SquadManager, type SquadEvent, type SquadOrder } from './ai/SquadAI';
@@ -88,12 +142,7 @@ const PLAYER_PALETTE: SoldierPalette = {
   accent: 0xf2a541,
 };
 
-const ORDER_TOASTS: Record<SquadOrder, string> = {
-  follow: 'BRAVO // FOLLOW ME',
-  hold: 'BRAVO // HOLD POSITION',
-  move: 'BRAVO // MOVING TO MARKER',
-  engage: 'BRAVO // ENGAGE LAST CONTACT',
-};
+const ORDER_TOASTS: Record<SquadOrder, string> = SQUAD_COMMAND_TOASTS;
 
 const BEARINGS = ['NORTH', 'NORTH-EAST', 'EAST', 'SOUTH-EAST', 'SOUTH', 'SOUTH-WEST', 'WEST', 'NORTH-WEST'] as const;
 
@@ -255,6 +304,12 @@ class PlayerController {
   horizontalSpeed = 0;
   /** Extra look scaling for aim-down-sights zoom, applied in applyLook(). */
   lookScale = 1;
+  /** M2: move-speed multiplier from wounds, suppression and carried load. */
+  moveSpeedMod = 1;
+  /** M2: leg wounds block sprinting. */
+  sprintAllowed = true;
+  /** M2: stamina drain multiplier from carried load and torso wounds. */
+  staminaDrainMod = 1;
 
   private velocityX = 0;
   private velocityZ = 0;
@@ -420,10 +475,10 @@ class PlayerController {
       this.grounded &&
       !this.exhausted &&
       hasInput;
-    this.sprinting = wantsSprint && this.stamina > 0;
+    this.sprinting = wantsSprint && this.stamina > 0 && this.sprintAllowed;
 
     if (this.sprinting) {
-      this.stamina = Math.max(0, this.stamina - PLAYER.sprintDrain * dt);
+      this.stamina = Math.max(0, this.stamina - PLAYER.sprintDrain * this.staminaDrainMod * dt);
       this.staminaIdle = 0;
       if (this.stamina <= 0) {
         this.sprinting = false;
@@ -439,6 +494,7 @@ class PlayerController {
 
     let speed = this.sprinting ? PLAYER.speed.sprint : PLAYER.speed[this.stance];
     if (this.stance === 'stand' && forward < -0.1) speed *= 0.78;
+    speed *= this.moveSpeedMod;
     if (!hasInput) speed = 0;
 
     const acceleration = this.grounded ? (hasInput ? PLAYER.accelGround : PLAYER.idleDecel) : PLAYER.accelAir;
@@ -745,6 +801,49 @@ class Game {
 
   private currentOperation: OperationId = 'valley-relay';
 
+  // Campaign layer: sectors, streaming tiers, supply graph, journal and save.
+  private playtimeSec = 0;
+  private autosaveTimer = 0;
+  /** Monotonic campaign clock in hours (campaign day = campaignTime / 24). */
+  private campaignTime = START_HOUR;
+  private journal: SaveJournalEntry[] = [];
+  private lastSaveBytes = 0;
+  private saveNotice = '';
+
+  // M2 combat rules: wounds, suppression, comms and derived player modifiers.
+  private readonly wounds = new WoundSystem();
+  private readonly suppression = new SuppressionSystem();
+  private readonly comms = new CommsSystem();
+  private playerAimMod = 1;
+  private playerReloadMod = 1;
+  private playerLoadKg = 0;
+  private playerLoadBand = 'light';
+
+  // M3 campaign systems: contract board panel state.
+  private contractsOpen = false;
+  // M5 slice polish: field journal panel, radio feed and frame/tick perf counters.
+  private journalOpen = false;
+  private perfState = {
+    frames: 0,
+    frameMsTotal: 0,
+    maxFrameMs: 0,
+    frameIntervalMsTotal: 0,
+    maxIntervalMs: 0,
+    over33Ms: 0,
+    simMsTotal: 0,
+    renderMsTotal: 0,
+    streamingMsTotal: 0,
+    supplyMsTotal: 0,
+    campaignMsTotal: 0,
+    aiMsTotal: 0,
+  };
+  private perfLastRaf = 0;
+
+  // M4 FOB: site prompt, armory and aid station effect timers.
+  private fobPrompt: FobPrompt | null = null;
+  private fobArmoryTimer = 0;
+  private fobAidTimer = 0;
+
   private constructor(
     private readonly physics: Physics,
     private readonly renderer: Renderer,
@@ -762,9 +861,19 @@ class Game {
     private readonly squad: SquadManager,
     private readonly tacticalMap: TacticalMap,
     private readonly commandMenu: CommandMenu,
+    private readonly contractPanel: ContractPanel,
+    private readonly journalPanel: JournalPanel,
     private readonly vehicles: VehicleSystem,
     private readonly inventory: InventoryPanel,
     private readonly playerAvatar: SoldierModel,
+    private readonly world: WorldModel,
+    private readonly streaming: Streaming,
+    private readonly convoys: ConvoySystem,
+    private readonly intel: IntelSystem,
+    private readonly director: CampaignDirector,
+    private readonly contracts: ContractBoard,
+    private readonly fobs: FobSystem,
+    private readonly saveStore: SaveStore,
     private readonly settings: PlayerSettings,
     private readonly debug: boolean,
   ) {
@@ -790,8 +899,21 @@ class Game {
     renderer.setQuality(settings.shadows, settings.renderScale);
     const environment = new Environment(renderer.scene, physics, WORLD_CONFIG);
     const heightAt = (x: number, z: number): number => environment.heightAt(x, z);
+    const world = generateWorld();
+    const streaming = new Streaming(world);
+    const saveStore = new SaveStore({
+      maxBytes: Math.min(world.campaign.save.maxBytes, 2 * 1024 * 1024),
+    });
 
     const vehicles = new VehicleSystem(renderer.scene, physics, environment);
+    const convoys = new ConvoySystem(world, vehicles);
+    const intel = new IntelSystem({
+      ...world.campaign.intel,
+      secondsPerHour: world.campaign.campaignDaySeconds / 24,
+    });
+    const director = new CampaignDirector(world.campaign.director, { seed: world.seed });
+    const contracts = new ContractBoard(world.contracts.templates, world.contracts.board);
+    const fobs = new FobSystem(world.fob, world.fobModules);
 
     const audio = new AudioSystem();
     audio.setVolume(settings.masterVolume);
@@ -832,6 +954,8 @@ class Game {
     const hud = new HUD(uiRoot);
     const tacticalMap = new TacticalMap(uiRoot, heightAt);
     const commandMenu = new CommandMenu(uiRoot);
+    const contractPanel = new ContractPanel(uiRoot);
+    const journalPanel = new JournalPanel(uiRoot);
     const inventory = new InventoryPanel(uiRoot);
     hud.setSettings(settings);
 
@@ -873,9 +997,19 @@ class Game {
       squad,
       tacticalMap,
       commandMenu,
+      contractPanel,
+      journalPanel,
       vehicles,
       inventory,
       playerAvatar,
+      world,
+      streaming,
+      convoys,
+      intel,
+      director,
+      contracts,
+      fobs,
+      saveStore,
       settings,
       debug,
     );
@@ -897,8 +1031,11 @@ class Game {
       this.applyBriefing();
       this.startRun();
     };
+    this.hud.onContinue = () => this.continueRun();
+    this.hud.onSave = () => this.saveGame(true);
     this.hud.onSettingsChange = (next) => this.handleSettingsChange(next);
-    this.commandMenu.onOrder = (order) => this.handleSquadOrder(order);
+    this.commandMenu.onOrder = (order, option) => this.handleSquadOrder(order, option);
+    this.contractPanel.onAccept = (id) => this.handleAcceptContract(id);
 
     this.input.setCallbacks({
       onPauseRequested: (reason) => this.onInputPause(reason),
@@ -942,6 +1079,10 @@ class Game {
       mapCursor: { ...this.mapCursor },
       inventoryOpen: this.inventoryOpen,
       commandOpen: this.commandMenu.isOpen,
+      contractPanelOpen: this.contractsOpen,
+      journalOpen: this.journalOpen,
+      journalCount: this.journal.length,
+      perf: this.perf,
       panelOpen: this.hud.isPanelOpen,
       operation: this.currentOperation,
       player: {
@@ -962,6 +1103,21 @@ class Game {
         state: this.health.state,
         medkits: this.health.medkitCount,
       },
+      wounds: {
+        entries: this.wounds.serialize(),
+        effects: this.wounds.effects,
+        bleedPerMin: this.wounds.bleedPerMin,
+        treatment: this.wounds.treatment ? { ...this.wounds.treatment } : null,
+        treatmentProgress: this.wounds.treatmentProgress,
+      },
+      suppression: this.suppression.get('player'),
+      comms: {
+        state: this.comms.currentState,
+        pending: this.comms.pendingOrders.map((o) => ({ id: o.id, order: o.request.order, side: o.request.side, mode: o.mode })),
+      },
+      load: { kg: this.playerLoadKg, band: this.playerLoadBand },
+      playerAimMod: this.playerAimMod,
+      playerReloadMod: this.playerReloadMod,
       weapon: {
         id: this.weapons.equipped.id,
         name: this.weapons.equipped.name,
@@ -972,6 +1128,8 @@ class Game {
         reloading: this.weapons.isReloading,
         adsT: this.weapons.adsT,
         spread: this.weapons.spread,
+        spreadMod: this.weapons.accuracySpreadMod,
+        reloadMod: this.weapons.reloadTimeMod,
         slots: this.weapons.getInventory(),
       },
       grenades: this.grenades,
@@ -995,6 +1153,50 @@ class Game {
       missionStatus: snapshot.status,
       missionObjectives: snapshot.objectives.map((o) => ({ id: o.id, kind: o.kind, completed: o.completed, target: o.target, count: o.count, targetIds: o.targetIds, targetVehicles: o.targetVehicles })),
       navReady: this.nav.isReady,
+      streaming: this.streaming.getSnapshot(),
+      campaignTime: this.campaignTime,
+      convoys: this.convoys.getViews().map((view) => ({
+        ...view,
+        liveVehicles: this.convoys.getLiveVehicleIds(view.id),
+      })),
+      supplyNodes: this.convoys.graph.getNodes().map((node) => ({
+        id: node.id,
+        owner: node.owner,
+        operational: node.operational,
+        stock: { ...node.stock },
+        capacity: { ...node.capacity },
+      })),
+      journal: this.journal.slice(-10),
+      contracts: this.contracts.getContracts().map((contract) => ({
+        id: contract.id,
+        templateId: contract.templateId,
+        kind: contract.kind,
+        title: contract.title,
+        state: contract.state,
+        progress: contract.progress,
+        target: { ...contract.target },
+        window: { ...contract.window },
+      })),
+      contractStanding: this.contracts.getStanding(),
+      fob: {
+        ...this.fobs.getStatus(),
+        prompt: this.fobPrompt ? { ...this.fobPrompt } : null,
+      },
+      directorOrders: this.director.getOrders().map((order) => ({
+        ...order,
+        target: { ...order.target },
+        allocated: { ...order.allocated },
+      })),
+      playtimeSec: this.playtimeSec,
+      autosaveTimer: this.autosaveTimer,
+      save: {
+        available: this.saveStore.available,
+        hasSave: this.saveStore.hasSave(),
+        bytes: this.saveStore.sizeBytes(),
+        lastBytes: this.lastSaveBytes,
+        error: this.saveStore.error,
+        notice: this.saveNotice,
+      },
     };
   }
 
@@ -1020,6 +1222,8 @@ class Game {
     this.audio.setVehicleAudio(null, 0);
     this.renderer.setTimeOfDay(MENU_HOUR, 0.05);
     this.syncViewVisibility();
+    this.refreshSaveAvailability();
+    this.hud.setSaveStatus('');
     this.hud.showStart();
     this.lastTime = performance.now();
   }
@@ -1028,21 +1232,45 @@ class Game {
     this.mapOpen = false;
     this.tacticalMap.hide();
     this.commandMenu.hide();
+    this.contractsOpen = false;
+    this.contractPanel.hide();
+    this.journalOpen = false;
+    this.journalPanel.hide();
     this.inventoryOpen = false;
     this.inventory.hide();
   }
 
   /** Restores the world, combat state, vehicles and AI to the start of the operation. */
   private resetWorld(): void {
+    this.convoys.reset();
+    this.streaming.reset();
+    this.intel.reset();
+    this.director.reset();
+    this.contracts.reset();
+    this.fobs.reset();
+    this.fobPrompt = null;
+    this.fobArmoryTimer = 0;
+    this.fobAidTimer = 0;
     this.vehicles.reset();
     this.environment.reset();
     this.mission.load(buildMission(this.environment, this.currentOperation));
     this.ballistics.clear();
     this.weapons.reset();
     this.health.reset();
+    this.wounds.reset();
+    this.suppression.clear();
+    this.comms.clear();
+    this.player.moveSpeedMod = 1;
+    this.player.sprintAllowed = true;
+    this.player.staminaDrainMod = 1;
+    this.playerAimMod = 1;
+    this.playerReloadMod = 1;
+    this.playerLoadKg = 0;
+    this.playerLoadBand = 'light';
 
     const spawn = this.spawnPoint();
     this.player.reset(spawn, 0);
+    this.streaming.update(spawn.x, spawn.z);
     this.enemies.reset();
     this.squad.reset(spawn, 0);
     this.squad.setKnownContact(null);
@@ -1052,6 +1280,14 @@ class Game {
     this.radioToastCooldown = 0;
     this.woundedNotified = false;
     this.missionSnapshot = null;
+    this.playtimeSec = 0;
+    this.autosaveTimer = 0;
+    this.campaignTime = START_HOUR;
+    this.journal = [];
+    this.lastSaveBytes = this.saveStore.sizeBytes();
+    this.saveNotice = '';
+    // First contract offers of the run (silent: no toasts while resetting).
+    this.handleBoardEvents(this.contracts.update(this.boardContext()), false);
 
     this.thirdPerson = false;
     this.avatarPhase = 0;
@@ -1071,6 +1307,8 @@ class Game {
     this.mapZoom = 1;
     this.mapCursor = { x: spawn.x, z: spawn.z };
     this.closeOverlays();
+    this.hud.clearFeeds();
+    this.perfReset();
     this.resetInteraction();
     this.playerAvatar.group.visible = false;
     this.playerAvatar.legL.rotation.x = 0;
@@ -1085,6 +1323,195 @@ class Game {
     if (this.state !== 'menu') return;
 
     this.resetWorld();
+    this.state = 'playing';
+    this.lastObjectiveKey = '';
+    this.resetInteraction();
+    this.syncViewVisibility();
+
+    this.audio.setPaused(false);
+    void this.audio.init();
+
+    this.hud.showPlaying();
+    this.input.setEnabled(true);
+    this.lastTime = performance.now();
+    this.requestControl();
+  }
+
+  // -------------------------------------------------------------------------
+  // Save / load (M0)
+  // -------------------------------------------------------------------------
+
+  /** Captures the current world, player, mission and sector state. */
+  private buildSave(): SaveData {
+    const now = new Date().toISOString();
+    const previous = this.saveStore.load();
+    const missionState = this.mission.getState();
+    const weaponState = this.weapons.getSaveState();
+    const build = this.environment.getBuildState();
+    const waypoint = this.waypoint;
+
+    return {
+      version: SAVE_VERSION,
+      meta: {
+        saveId: 'local-1',
+        createdAt: previous?.meta.createdAt ?? now,
+        updatedAt: now,
+        playtimeSec: this.playtimeSec,
+        worldSeed: this.world.seed,
+        timeOfDay: this.timeOfDay,
+        weatherCloud: this.weatherCloud,
+        campaignDay: this.campaignTime / 24,
+      },
+      player: {
+        x: this.player.feet.x,
+        y: this.player.feet.y,
+        z: this.player.feet.z,
+        yaw: this.player.yaw,
+        pitch: this.player.pitch,
+        stance: this.player.stance,
+        thirdPerson: this.thirdPerson,
+        health: this.health.current,
+        stamina: this.player.stamina,
+        medkits: this.health.medkitCount,
+        grenades: this.grenades,
+        weaponSlot: weaponState.equippedSlot,
+        weapons: weaponState.slots,
+        waypoint: waypoint ? { ...waypoint } : null,
+        wounds: this.wounds.serialize(),
+      },
+      world: {
+        generatorOn: build.generatorOn,
+        relayOnline: build.relayOnline,
+        supplyOpen: build.supplyOpen,
+        props: build.props,
+        vehicles: this.vehicles.getSaveState(),
+      },
+      mission: {
+        operation: this.currentOperation,
+        status: missionState.status,
+        activeIndex: missionState.activeIndex,
+        elapsed: missionState.elapsed,
+        completedIds: [...missionState.completedIds],
+        kills: this.kills,
+      },
+      sectors: this.streaming.getStates(),
+      visitedSectors: this.streaming.getVisited(),
+      journal: this.journal.map((entry) => ({ ...entry })),
+      logistics: this.convoys.serialize(this.campaignTime),
+      intel: this.intel.serialize(),
+      director: this.director.serialize(),
+      contracts: this.contracts.serialize(),
+      fobs: this.fobs.serialize(),
+    };
+  }
+
+  /** Restores a validated save after resetWorld() prepared the mission. */
+  private applySave(save: SaveData): void {
+    const p = save.player;
+    const ground = this.environment.heightAt(p.x, p.z);
+    const feet = { x: p.x, y: ground + 0.08, z: p.z };
+    this.player.placeAt(feet, p.yaw);
+    this.player.pitch = p.pitch;
+    this.player.stance = p.stance;
+    this.player.eyeHeight = PLAYER.eyeHeight[p.stance];
+    this.player.stamina = clamp(p.stamina, 0, 100);
+    this.player.eyePosition = { x: feet.x, y: feet.y + this.player.eyeHeight, z: feet.z };
+    this.thirdPerson = Boolean(p.thirdPerson);
+
+    this.health.restore(p.health, p.medkits);
+    this.wounds.restore(p.wounds);
+    this.suppression.clear();
+    this.comms.clear();
+    this.grenades = clamp(Math.floor(p.grenades), 0, MAX_GRENADES);
+    this.weapons.applySaveState({ equippedSlot: p.weaponSlot, slots: p.weapons });
+
+    this.environment.applyBuildState({
+      generatorOn: save.world.generatorOn,
+      relayOnline: save.world.relayOnline,
+      supplyOpen: save.world.supplyOpen,
+      props: save.world.props,
+    });
+    this.vehicles.applySaveState(save.world.vehicles);
+
+    this.mission.restoreState({
+      activeIndex: save.mission.activeIndex,
+      elapsed: save.mission.elapsed,
+      status: save.mission.status,
+      reason: null,
+      completedIds: save.mission.completedIds,
+    });
+
+    this.kills = Math.max(0, Math.floor(save.mission.kills));
+    this.waypoint = p.waypoint ? { ...p.waypoint } : null;
+    this.environment.setWaypoint(this.waypoint);
+
+    this.timeOfDay = clamp(save.meta.timeOfDay, 0, 23.999);
+    this.weatherCloud = clamp(save.meta.weatherCloud, 0, 1);
+    this.weatherTarget = this.weatherCloud;
+    this.campaignTime = Math.max(0, save.meta.campaignDay * 24);
+    this.journal = Array.isArray(save.journal) ? save.journal.map((entry) => ({ ...entry })) : [];
+    this.playtimeSec = Math.max(0, save.meta.playtimeSec);
+    this.renderer.setTimeOfDay(this.timeOfDay, this.weatherCloud);
+
+    this.streaming.reset(save.sectors, save.visitedSectors);
+    this.streaming.update(feet.x, feet.z);
+    this.convoys.restore(save.logistics);
+    this.intel.restore(save.intel);
+    this.director.restore(save.director);
+    this.contracts.restore(save.contracts);
+    this.fobs.restore(save.fobs, this.convoys.graph);
+    this.fobPrompt = null;
+    this.fobArmoryTimer = 0;
+    this.fobAidTimer = 0;
+
+    this.missionSnapshot = null;
+    this.noiseTimer = 0;
+    this.radioToastCooldown = 0;
+    this.woundedNotified = this.health.current < 30;
+    this.grenadeCooldown = 0;
+  }
+
+  /** Writes the save slot. Manual saves also update the pause-menu status line. */
+  saveGame(manual = false): boolean {
+    if (this.state !== 'playing' && this.state !== 'paused') return false;
+    const result = this.saveStore.save(this.buildSave());
+    this.lastSaveBytes = result.bytes;
+    if (result.ok) {
+      this.autosaveTimer = 0;
+      const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      this.saveNotice = `SAVED // ${(result.bytes / 1024).toFixed(1)} KB // ${stamp}`;
+      this.refreshSaveAvailability();
+    } else {
+      this.saveNotice = `SAVE FAILED // ${result.error ?? 'UNKNOWN ERROR'}`;
+    }
+    if (manual) this.hud.setSaveStatus(this.saveNotice);
+    return result.ok;
+  }
+
+  private refreshSaveAvailability(): void {
+    const save = this.saveStore.load();
+    if (!save) {
+      this.hud.setSaveAvailable(false);
+      return;
+    }
+    const op = OPERATION_MAP[save.mission.operation];
+    this.hud.setSaveAvailable(true, op ? `CONTINUE // ${op.title}` : 'CONTINUE OPERATION');
+  }
+
+  private continueRun(): void {
+    if (this.state !== 'menu') return;
+    const save = this.saveStore.load();
+    if (!save) {
+      this.refreshSaveAvailability();
+      return;
+    }
+    const op = OPERATION_MAP[save.mission.operation];
+    this.currentOperation = (op ? save.mission.operation : 'valley-relay') as OperationId;
+    this.applyBriefing();
+
+    this.resetWorld();
+    this.applySave(save);
+
     this.state = 'playing';
     this.lastObjectiveKey = '';
     this.resetInteraction();
@@ -1152,6 +1579,8 @@ class Game {
     this.resetInteraction();
     this.syncViewVisibility();
     this.hud.showPaused(reason);
+    this.saveGame(false);
+    this.hud.setSaveStatus(this.saveNotice);
   }
 
   private onInputPause(reason: InputPauseReason): void {
@@ -1329,6 +1758,13 @@ class Game {
   }
 
   private updateInteraction(dt: number, frame: InputFrame): void {
+    if (this.fobPrompt) {
+      // The FOB site prompt owns the E key while the player stands at the site.
+      this.currentInteractable = null;
+      this.interactProgress = 0;
+      this.interactConsumed = false;
+      return;
+    }
     if (!frame.interactHeld) {
       this.interactProgress = 0;
       this.interactConsumed = false;
@@ -1452,6 +1888,26 @@ class Game {
 
   private useMedkit(): void {
     if (this.health.current <= 0) return;
+    if (this.wounds.treatment) {
+      this.hud.toast('TREATMENT ALREADY IN PROGRESS', 'info');
+      return;
+    }
+    // Wounds need a timed treatment (M2); low stamina and suppression slow it down.
+    if (this.wounds.hasWound) {
+      if (this.health.medkitCount <= 0) {
+        this.hud.toast('NO MEDKITS LEFT', 'warn');
+        return;
+      }
+      const zone = pickTreatmentZone(this.wounds.state) ?? undefined;
+      const speed = staminaTreatmentMult(this.player.stamina) * (1 - 0.25 * Math.min(0.6, this.suppression.get('player')));
+      const duration = WOUND_CONFIG.treatment.medkitSec / Math.max(0.4, speed);
+      const job = this.wounds.beginTreatment('medkit', zone, duration);
+      if (job) {
+        this.audio.medkit();
+        this.hud.toast(`TREATING ${job.zone ? zoneLabel(job.zone) : 'WOUND'} // ${duration.toFixed(0)} S`, 'info');
+        return;
+      }
+    }
     if (this.health.useMedkit()) {
       this.audio.medkit();
       this.hud.toast('MEDKIT APPLIED // +55 HEALTH', 'success');
@@ -1462,7 +1918,30 @@ class Game {
     }
   }
 
-  private applyPlayerDamage(amount: number): void {
+  /** Completes a medkit treatment: consumes one medkit, heals and reports the outcome. */
+  private finishTreatment(completed: NonNullable<WoundTick['completed']>): void {
+    if (completed.kind !== 'medkit') return;
+    if (this.health.medkitCount > 0) {
+      this.health.restore(this.health.current, this.health.medkitCount - 1);
+      this.health.heal(WOUND_CONFIG.treatment.medkitHeal);
+    }
+    this.audio.medkit();
+    if (completed.improved && completed.zone) {
+      this.hud.toast(`WOUND TREATED // ${zoneLabel(completed.zone)}`, 'success');
+    } else if (completed.stoppedBleed) {
+      this.hud.toast('BLEEDING STOPPED // WOUND NEEDS AN AID STATION', 'info');
+    } else {
+      this.hud.toast('TREATMENT COMPLETE', 'success');
+    }
+  }
+
+  private woundLabel(): string {
+    const zone = pickTreatmentZone(this.wounds.state);
+    if (!zone) return '';
+    return `${zoneLabel(zone)} ${this.wounds.state.zones[zone].toUpperCase()}`;
+  }
+
+  private applyPlayerDamage(amount: number, zone?: WoundZone): void {
     if (this.state !== 'playing' || amount <= 0) return;
 
     // Armour absorbs most incoming damage while the player is seated in a vehicle.
@@ -1484,6 +1963,11 @@ class Game {
     }
 
     const died = this.health.damage(amount);
+    // M2: a hit rolls a hit zone and adds a light/serious/critical wound (bleeds over time).
+    const wound = this.wounds.applyHit(amount, zone);
+    if (wound.zone && (wound.severity === 'serious' || wound.severity === 'critical')) {
+      this.hud.toast(`WOUND // ${zoneLabel(wound.zone)} ${wound.severity.toUpperCase()}`, 'warn');
+    }
     this.audio.playerHit();
     this.hud.damageFlash();
 
@@ -1525,6 +2009,21 @@ class Game {
     }
     if (this.state !== 'playing') return;
 
+    // M2: an explosion near a soldier adds a suppression burst.
+    const blastRadius = radius * 1.25;
+    const burstBase = SUPPRESSION_CONFIG.burst.explosionBase;
+    if (pd <= blastRadius) this.suppression.burst('player', burstBase * (1 - pd / blastRadius));
+    for (const e of this.enemies.getEnemyView()) {
+      if (!e.alive) continue;
+      const d = Math.hypot(e.feet.x - center.x, e.feet.z - center.z);
+      if (d <= blastRadius) this.suppression.burst(e.id, burstBase * (1 - d / blastRadius));
+    }
+    for (const m of this.squad.getStates()) {
+      if (!m.alive) continue;
+      const d = Math.hypot(m.position.x - center.x, m.position.z - center.z);
+      if (d <= blastRadius) this.suppression.burst(m.id, burstBase * (1 - d / blastRadius));
+    }
+
     this.enemies.applyAreaDamage(center, radius, damage, true);
     this.squad.applyAreaDamage(center, radius, damage);
 
@@ -1544,6 +2043,12 @@ class Game {
 
   private handleImpact(event: ImpactEvent): void {
     if (this.state !== 'playing') return;
+
+    // M2: a player round passing near a hostile adds suppression.
+    if (event.kind === 'near_miss') {
+      if (event.targetId) this.suppression.addRound(event.targetId, event.caliber ?? '5.56');
+      return;
+    }
 
     if (event.kind === 'explosion') {
       this.resolveExplosion(event.position, event.explosionRadius ?? 5, event.explosionDamage ?? 100);
@@ -1587,12 +2092,28 @@ class Game {
         case 'shot': {
           this.audio.worldShot(event.from, 'rifle');
           this.ballistics.spawnTracer(event.from, event.to, 0xff8a5c, 0.08);
+          // M2: near misses suppress the player and nearby squad soldiers.
+          if (!event.hit) {
+            const radius = SUPPRESSION_CONFIG.nearMissRadiusM;
+            const chest = { x: this.player.feet.x, y: this.player.feet.y + 1.0, z: this.player.feet.z };
+            if (this.segmentNearPoint(chest, event.from, event.to, radius)) this.suppression.addRound('player', '5.56');
+            for (const m of this.squad.getStates()) {
+              if (!m.alive) continue;
+              const pos = { x: m.position.x, y: m.position.y + 1.0, z: m.position.z };
+              if (this.segmentNearPoint(pos, event.from, event.to, radius)) this.suppression.addRound(m.id, '5.56');
+            }
+          } else if (event.targetId === 'player') {
+            this.suppression.burst('player', SUPPRESSION_CONFIG.burst.buddyHit);
+          } else if (event.targetId) {
+            this.suppression.burst(event.targetId, SUPPRESSION_CONFIG.burst.buddyHit);
+          }
           break;
         }
         case 'damage': {
           if (event.team === Team.Player) {
             this.applyPlayerDamage(event.amount);
           } else {
+            this.suppression.burst(event.targetId, SUPPRESSION_CONFIG.burst.buddyHit);
             this.squad.takeDamage(event.targetId, event.amount);
           }
           break;
@@ -1619,9 +2140,12 @@ class Game {
         case 'shot': {
           this.audio.worldShot(event.from, 'rifle');
           this.ballistics.spawnTracer(event.from, event.to, 0xffe2a0, 0.08);
+          // M2: squad fire suppresses the target it is aimed at (or hostiles near the round).
+          this.suppressFromSquadShot(event.targetId, event.to);
           break;
         }
         case 'damage': {
+          this.suppression.burst(event.targetId, 0.15);
           const result = this.enemies.takeDamage(event.targetId, event.amount, this.player.feet, false);
           if (result !== 'ignored') {
             this.audio.hitMarker(event.headshot);
@@ -1641,6 +2165,23 @@ class Game {
           break;
         }
       }
+    }
+  }
+
+  /** True when the line segment from→to passes within `radius` of a point. */
+  private segmentNearPoint(point: Vector3Like, from: Vector3Like, to: Vector3Like, radius: number): boolean {
+    return pointSegmentDistance(point.x, point.y, point.z, from.x, from.y, from.z, to.x, to.y, to.z) <= radius;
+  }
+
+  /** M2: squad rounds add suppression to the aimed target, or to hostiles near the impact point. */
+  private suppressFromSquadShot(targetId: string, near: Vector3Like): void {
+    if (targetId) {
+      this.suppression.addRound(targetId, '5.56');
+      return;
+    }
+    for (const e of this.enemies.getEnemyView()) {
+      if (!e.alive) continue;
+      if (Math.hypot(e.feet.x - near.x, e.feet.z - near.z) <= 3.5) this.suppression.addRound(e.id, '5.56');
     }
   }
 
@@ -1700,6 +2241,41 @@ class Game {
       { name: 'INSERTION', x: insertion.x, z: insertion.z, tone: 'insert' },
     ];
 
+    const nodes: MapNode[] = [];
+    for (const node of this.convoys.graph.getNodes()) {
+      const intel = this.playerIntelAt(node.pos[0], node.pos[1]);
+      const friendly = node.owner === 'halcyon';
+      if (!friendly && intel < 20) continue;
+      const owner: MapNode['owner'] = friendly ? 'halcyon' : node.owner === 'cinder' ? 'cinder' : 'other';
+      const stock =
+        friendly || intel >= 60
+          ? (['fuel', 'ammo', 'meds'] as const)
+              .map((res) => `${res.toUpperCase()} ${Math.round(node.stock[res])}`)
+              .join(' · ')
+          : '';
+      const garrison =
+        !friendly && intel >= 40
+          ? `GARRISON ${this.streaming.getSectorAt(node.pos[0], node.pos[1])?.state.garrison[node.owner] ?? 0}`
+          : '';
+      nodes.push({ x: node.pos[0], z: node.pos[1], name: node.name, kind: node.kind, owner, stock, garrison });
+    }
+
+    const convoyMarks: MapConvoy[] = [];
+    for (const view of this.convoys.getViews()) {
+      const friendly = view.owner === 'halcyon';
+      const intel = this.playerIntelAt(view.x, view.z);
+      if (!friendly && intel < 40) continue;
+      convoyMarks.push({
+        x: view.x,
+        z: view.z,
+        yaw: view.yaw,
+        label: view.label,
+        cargo: view.cargo,
+        owner: friendly ? 'halcyon' : view.owner === 'cinder' ? 'cinder' : 'other',
+        live: view.live,
+      });
+    }
+
     return {
       playerX: this.player.feet.x,
       playerZ: this.player.feet.z,
@@ -1730,6 +2306,9 @@ class Game {
         destroyed: v.destroyed,
         enemy: v.enemy,
       })),
+      nodes,
+      convoys: convoyMarks,
+      journal: this.journal.slice(-3).map((entry) => entry.text),
       cursor: { ...this.mapCursor },
       zoom: this.mapZoom,
     };
@@ -1750,7 +2329,7 @@ class Game {
     };
   }
 
-  private handleSquadOrder(order: SquadOrder): void {
+  private handleSquadOrder(order: SquadOrder, option?: { side?: FlankSide }): void {
     if (this.state !== 'playing') return;
 
     const contact = this.enemies.getContacts()[0] ?? null;
@@ -1770,15 +2349,123 @@ class Game {
       }
     }
 
-    this.squad.issueOrder(order, destination);
     this.audio.uiClick();
     this.commandMenu.hide();
 
-    if (order === 'move' && destination) {
-      const label = this.waypoint ? 'BRAVO // MOVING TO WAYPOINT' : ORDER_TOASTS.move;
-      this.hud.toast(`${label} // GRID ${gridReference(destination)}`, 'info');
+    // M2: validate the order, then send it over comms (voice, radio delay or buffer).
+    const validation = validateOrder(order, this.squadOrderContext(contact !== null));
+    if (!validation.ok) {
+      this.hud.toast(validation.reason ?? 'ORDER DENIED', 'warn');
+      return;
+    }
+
+    const request: SquadOrderRequest = {
+      order,
+      destination,
+      target: contact ? { ...contact.position } : null,
+      side: option?.side,
+    };
+    const sent = this.comms.send(request, this.playtimeSec, this.commsContext());
+    if (sent.mode === 'instant') {
+      this.deliverSquadOrder(request);
+    } else if (sent.mode === 'radio') {
+      this.hud.toast(`ORDER SENT // RADIO ${sent.delaySec.toFixed(1)} S`, 'info');
     } else {
-      this.hud.toast(ORDER_TOASTS[order], 'info');
+      this.hud.toast('NO RADIO CONTACT // ORDER QUEUED', 'warn');
+    }
+  }
+
+  private squadOrderContext(hasContact: boolean): OrderValidationContext {
+    const alive = this.squad.getStates().filter((m) => m.alive);
+    let maxSuppression = 0;
+    for (const m of alive) maxSuppression = Math.max(maxSuppression, this.suppression.get(m.id));
+    return {
+      aliveCount: alive.length,
+      ammoFrac: this.squad.getAmmoFrac(),
+      maxSuppression,
+      hasContact,
+      hasCasualty: this.squad.hasCasualty(),
+    };
+  }
+
+  /** Comms geometry: player, squad centroid and the base radio relay. */
+  private commsContext(): CommsContext {
+    const base = this.environment.locations.insertion;
+    return {
+      playerPos: this.player.feet,
+      hubPos: this.squad.getCentroid(),
+      relayPos: { x: base.x, y: base.y, z: base.z },
+      relayActive: true,
+    };
+  }
+
+  private deliverSquadOrder(request: SquadOrderRequest): void {
+    if (this.state !== 'playing') return;
+    this.squad.issueOrder(request.order, request.destination ?? null, {
+      target: request.target ?? null,
+      side: request.side,
+    });
+    if (request.order === 'move' && request.destination) {
+      const label = this.waypoint ? 'BRAVO // MOVING TO WAYPOINT' : ORDER_TOASTS.move;
+      this.hud.toast(`${label} // GRID ${gridReference(request.destination)}`, 'info');
+    } else {
+      this.hud.toast(ORDER_TOASTS[request.order], 'info');
+    }
+  }
+
+  /** Contact transitions and radio order delivery (M2 comms). */
+  /** M2 per-frame combat rules for the player: bleeding, treatment, suppression, load. */
+  private tickCombatConditions(dt: number): void {
+    if (this.state !== 'playing') return;
+    this.suppression.update(dt);
+
+    // Bleeding drains health until the wound is treated.
+    const tick = this.wounds.update(dt);
+    if (tick.bleed > 0) {
+      const died = this.health.damage(tick.bleed);
+      if (died || this.health.current <= 0) {
+        this.killPlayer();
+        return;
+      }
+    }
+    if (tick.completed) this.finishTreatment(tick.completed);
+    if (this.state !== 'playing') return;
+
+    // Carried load: weapons, ammunition, grenades and medkits.
+    const inventory = this.weapons.getInventory();
+    const load = loadSummary({
+      weapons: inventory.map((w) => ({ id: w.id, caliber: w.caliber, ammoInMag: w.ammoInMag, reserve: w.reserve })),
+      grenades: this.grenades,
+      medkits: this.health.medkitCount,
+    });
+    this.playerLoadKg = load.kg;
+    this.playerLoadBand = load.band;
+
+    const woundFx = this.wounds.effects;
+    const supFx = this.suppression.effects('player');
+    const stamina = this.player.stamina;
+    const aim = woundFx.aim * supFx.aim * load.aim * staminaAimMod(stamina);
+    this.playerAimMod = Math.max(0.15, aim);
+    this.playerReloadMod = woundFx.reloadTime * supFx.reload * staminaReloadMult(stamina);
+    this.player.moveSpeedMod = woundFx.move * supFx.move * load.move;
+    this.player.sprintAllowed = !woundFx.noSprint && !woundFx.immobile;
+    this.player.staminaDrainMod = load.staminaDrain / Math.max(0.3, woundFx.stamina);
+  }
+
+  private tickComms(): void {
+    const events = this.comms.update(this.playtimeSec, this.commsContext());
+    for (const event of events) {
+      if (event.type === 'contact_lost') {
+        this.audio.radioBeep(true);
+        this.hud.toast('SQUAD RADIO // CONTACT LOST', 'warn');
+      } else if (event.type === 'contact_restored') {
+        this.audio.radioBeep(false);
+        const flushed = event.flushed > 0 ? ` // ${event.flushed} ORDER(S) RECEIVED` : '';
+        this.hud.toast(`SQUAD RADIO // CONTACT RESTORED${flushed}`, 'info');
+      } else if (event.type === 'order_ready') {
+        this.audio.radioBeep(false);
+        this.deliverSquadOrder(event.order.request);
+      }
     }
   }
 
@@ -1895,10 +2582,24 @@ class Game {
       vehicle: this.vehicles.getActiveHud(),
       vehiclePrompt: nearVehicle ? nearVehicle.name : null,
       reticleVisible,
+      bleedRate: this.wounds.bleedPerMin,
+      bleedLabel: this.woundLabel(),
+      treatment: this.wounds.treatmentProgress,
+      suppression: this.suppression.get('player'),
+      comms: this.comms.currentState,
+      loadKg: this.playerLoadKg,
+      loadBand: this.playerLoadBand,
     });
 
     const interactable = this.currentInteractable;
-    if (interactable && !driving) {
+    if (this.fobPrompt && !driving) {
+      const prompt = this.fobPrompt;
+      this.hud.setPrompt({
+        label: prompt.label,
+        hint: prompt.hint,
+        progress: prompt.action === 'blocked' || prompt.action === 'survey' ? 0 : prompt.progress,
+      });
+    } else if (interactable && !driving) {
       this.hud.setPrompt({
         label: interactable.label,
         hint: this.interactConsumed ? 'Complete' : interactable.hint,
@@ -1916,6 +2617,9 @@ class Game {
   private readonly frame = (now: number): void => {
     requestAnimationFrame(this.frame);
 
+    const frameStart = performance.now();
+    const interval = this.perfLastRaf > 0 ? now - this.perfLastRaf : 0;
+    this.perfLastRaf = now;
     const dt = clamp((now - this.lastTime) / 1000, 0.0001, 0.05);
     this.lastTime = now;
     this.visualTime += dt;
@@ -1940,8 +2644,93 @@ class Game {
         break;
     }
 
+    const renderStart = performance.now();
     this.renderer.render();
+    if (this.state === 'playing') {
+      const p = this.perfState;
+      const frameMs = performance.now() - frameStart;
+      p.frames++;
+      p.frameMsTotal += frameMs;
+      if (frameMs > p.maxFrameMs) p.maxFrameMs = frameMs;
+      if (frameMs > 33) p.over33Ms++;
+      p.renderMsTotal += performance.now() - renderStart;
+      if (interval > 0) {
+        p.frameIntervalMsTotal += interval;
+        if (interval > p.maxIntervalMs) p.maxIntervalMs = interval;
+      }
+    }
   };
+
+  /** `window.__IRONVEIL__.perf`: frame and tick timers (docs/01 §7). */
+  get perf(): Record<string, unknown> {
+    const p = this.perfState;
+    const frames = Math.max(1, p.frames);
+    const rounded = (value: number): number => Math.round(value * 100) / 100;
+    const overBudget = p.over33Ms;
+    return {
+      frames: p.frames,
+      avgFrameMs: rounded(p.frameMsTotal / frames),
+      maxFrameMs: rounded(p.maxFrameMs),
+      avgIntervalMs: rounded(p.frameIntervalMsTotal / frames),
+      maxIntervalMs: rounded(p.maxIntervalMs),
+      avgSimMs: rounded(p.simMsTotal / frames),
+      avgRenderMs: rounded(p.renderMsTotal / frames),
+      avgStreamingMs: rounded(p.streamingMsTotal / frames),
+      avgSupplyMs: rounded(p.supplyMsTotal / frames),
+      avgCampaignMs: rounded(p.campaignMsTotal / frames),
+      avgAiMs: rounded(p.aiMsTotal / frames),
+      framesOver33Ms: overBudget,
+      budgetMs: 33,
+      framesWithinBudgetPct: p.frames > 0 ? rounded(((p.frames - overBudget) / p.frames) * 100) : 100,
+    };
+  }
+
+  /** Resets the frame/tick perf counters (debug command and run start). */
+  perfReset(): void {
+    this.perfState = {
+      frames: 0,
+      frameMsTotal: 0,
+      maxFrameMs: 0,
+      frameIntervalMsTotal: 0,
+      maxIntervalMs: 0,
+      over33Ms: 0,
+      simMsTotal: 0,
+      renderMsTotal: 0,
+      streamingMsTotal: 0,
+      supplyMsTotal: 0,
+      campaignMsTotal: 0,
+      aiMsTotal: 0,
+    };
+    this.perfLastRaf = 0;
+  }
+
+  /**
+   * `window.__IRONVEIL__.simulateBattle` (M5): runs the same forces at Live and
+   * Abstract, logs casualties and returns the comparison (docs/03 §8).
+   */
+  simulateBattle(
+    attacker: BattleForce = { troops: 12, quality: 1, ammoFrac: 1, medFrac: 1, morale: 1, terrain: 1 },
+    defender: BattleForce = { troops: 6, quality: 1, ammoFrac: 0.8, medFrac: 0.8, morale: 0.8, terrain: 0.9 },
+    options: { k?: number; liveSeeds?: number; liveOptions?: LiveBattleOptions; tolerancePct?: number } = {},
+  ): CalibrationResult {
+    const director = this.world.campaign.director;
+    const result = runCalibration({
+      attacker,
+      defender,
+      k: options.k ?? director.battleK ?? 1,
+      stepHours: director.battleStepHours ?? 0.005,
+      maxHours: director.battleMaxHours ?? 0.5,
+      liveSeeds: options.liveSeeds ?? 12,
+      liveOptions: options.liveOptions,
+      tolerancePct: options.tolerancePct ?? 15,
+    });
+    console.log(
+      `[calibration] k=${result.k} | Live losses ${result.live.attackerLoss.toFixed(1)}/${result.live.defenderLoss.toFixed(1)} (${result.live.totalLoss.toFixed(1)} total, ${(result.live.hours * 3600).toFixed(1)} s)` +
+        ` | Abstract losses ${result.abstract.attackerLoss.toFixed(1)}/${result.abstract.defenderLoss.toFixed(1)} (${result.abstract.totalLoss.toFixed(1)} total, ${(result.abstract.hours * 3600).toFixed(1)} s)` +
+        ` | casualty diff ${result.casualtyDiffPct.toFixed(1)}% (tolerance ${result.tolerancePct}%) | ${result.withinTolerance ? 'PASS' : 'FAIL'}`,
+    );
+    return result;
+  }
 
   private playFrame(dt: number): void {
     const inputFrame = this.input.consumeFrame();
@@ -1981,8 +2770,47 @@ class Game {
       return;
     }
 
+    // Contract board (J): pauses the frame like the inventory screen.
+    if (inputFrame.contractsPressed) {
+      if (this.contractsOpen) {
+        this.contractsOpen = false;
+        this.contractPanel.hide();
+      } else {
+        this.contractsOpen = true;
+        this.contractPanel.show();
+        if (this.commandMenu.isOpen) this.commandMenu.hide();
+      }
+      this.audio.uiClick();
+    }
+    if (this.contractsOpen) {
+      if (inputFrame.switchWeaponPressed !== null) this.contractPanel.pick(inputFrame.switchWeaponPressed);
+      this.contractPanel.update(this.buildContractPanelState());
+      return;
+    }
+
+    // Field journal (L): pauses the frame like the contract board.
+    if (inputFrame.journalPressed) {
+      if (this.journalOpen) {
+        this.journalOpen = false;
+        this.journalPanel.hide();
+      } else {
+        this.journalOpen = true;
+        this.journalPanel.update(this.buildJournalPanelState());
+        this.journalPanel.show();
+        if (this.commandMenu.isOpen) this.commandMenu.hide();
+      }
+      this.audio.uiClick();
+    }
+    if (this.journalOpen) {
+      this.journalPanel.update(this.buildJournalPanelState());
+      return;
+    }
+
+    const frameSimStart = performance.now();
+
     // --- world clock and weather --------------------------------------------
     this.timeOfDay = (this.timeOfDay + (dt * 24) / DAY_SECONDS) % 24;
+    this.campaignTime += (dt * 24) / DAY_SECONDS;
     this.weatherTimer -= dt;
     if (this.weatherTimer <= 0) {
       this.weatherTimer = 70 + Math.random() * 70;
@@ -2033,6 +2861,10 @@ class Game {
       }
     }
 
+    // M2: wounds, bleeding, treatment, suppression decay, load and player modifiers.
+    this.tickCombatConditions(dt);
+    if (this.state !== 'playing') return;
+
     // Shared player target for AI (vehicles read it during their update).
     const playerTarget: CombatTarget = {
       id: 'player',
@@ -2052,6 +2884,33 @@ class Game {
     }
 
     if (this.state !== 'playing') return;
+
+    // --- sector streaming, playtime and autosave ------------------------------
+    const previousSector = this.streaming.activeSectorId;
+    const streamingStart = performance.now();
+    this.streaming.update(this.player.feet.x, this.player.feet.z);
+    this.perfState.streamingMsTotal += performance.now() - streamingStart;
+    const activeSector = this.streaming.activeSectorId;
+    if (previousSector !== null && activeSector && activeSector !== previousSector) {
+      const runtime = this.streaming.getRuntime(activeSector);
+      if (runtime) this.hud.toast(`SECTOR // ${runtime.def.name.toUpperCase()}`, 'info');
+      this.autosaveTimer = this.world.campaign.autosaveSec;
+    }
+    const supplyStart = performance.now();
+    this.updateConvoys();
+    this.perfState.supplyMsTotal += performance.now() - supplyStart;
+    this.tickIntel(dt, inputFrame.aimHeld || this.weapons.adsActive);
+    const campaignStart = performance.now();
+    this.tickCampaign();
+    this.perfState.campaignMsTotal += performance.now() - campaignStart;
+    this.tickFob(dt, inputFrame.interactHeld && !this.vehicles.isDriving);
+    this.playtimeSec += dt;
+    this.tickComms();
+    this.autosaveTimer += dt;
+    if (this.autosaveTimer >= this.world.campaign.autosaveSec) {
+      this.autosaveTimer = 0;
+      this.saveGame(false);
+    }
 
     // --- hostile vehicles: gunfire, crew alerts and dismounts ----------------
     this.processVehicleEvents();
@@ -2073,13 +2932,17 @@ class Game {
     const contacts = this.enemies.getContacts();
     this.squad.setKnownContact(contacts.length > 0 ? contacts[0].position : null);
 
-    this.enemies.update(dt, this.visualTime, targets);
+    const suppressionQuery = (id: string) => this.suppression.effects(id);
+    const aiStart = performance.now();
+    this.enemies.update(dt, this.visualTime, targets, suppressionQuery);
     this.squad.update(
       dt,
       this.visualTime,
       { feet: this.player.feet, yaw: this.player.yaw, forward: this.player.forward },
       hostileTargets,
+      suppressionQuery,
     );
+    this.perfState.aiMsTotal += performance.now() - aiStart;
     this.processEnemyEvents(this.enemies.drainEvents());
     this.processSquadEvents(this.squad.drainEvents());
     if (this.state !== 'playing') return;
@@ -2107,6 +2970,541 @@ class Game {
       this.updateHud(snapshot);
       if (this.commandMenu.isOpen) this.commandMenu.setStates(this.squad.getStates());
     }
+    this.perfState.simMsTotal += performance.now() - frameSimStart;
+  }
+
+  // -------------------------------------------------------------------------
+  // Supply graph and convoys (M1)
+  // -------------------------------------------------------------------------
+
+  private updateConvoys(): void {
+    const events = this.convoys.update(this.campaignTime, this.player.feet);
+    for (const event of events) this.handleConvoyEvent(event);
+  }
+
+  private handleConvoyEvent(event: ConvoyEvent): void {
+    if (event.type === 'dispatched') {
+      this.audio.radioBeep(true);
+      this.hud.toast(`CONVOY // ${event.label.toUpperCase()} DEPARTED ${event.originName.toUpperCase()}`, 'info');
+      if (event.owner !== 'halcyon') {
+        this.hud.radio('TASK FORCE NET', `${event.label} left ${event.originName} for ${event.destinationName}.`, 'warn');
+      }
+      return;
+    }
+    if (event.type === 'arrived') {
+      this.hud.toast(`CONVOY // ${event.label.toUpperCase()} ARRIVED ${event.destinationName.toUpperCase()}`, 'success');
+      if (event.owner === 'halcyon') {
+        this.hud.radio('SUPPLY NET', `${event.label} arrived at ${event.destinationName}.`, 'success');
+      }
+      this.handleBoardEvents(this.contracts.notifyConvoyArrived(event, this.boardContext()));
+      return;
+    }
+    const denied = event.denied ?? event.manifest;
+    const total = RESOURCE_KINDS.reduce((sum, res) => sum + (denied[res] ?? 0), 0);
+    const deniedText = RESOURCE_KINDS.filter((res) => (denied[res] ?? 0) > 0.5)
+      .map((res) => `${Math.round(denied[res] ?? 0)} ${res.toUpperCase()}`)
+      .join(' · ');
+    const origin = this.convoys.graph.getNode(event.origin);
+    const originStock =
+      origin && RESOURCE_KINDS.some((res) => (denied[res] ?? 0) > 0.5)
+        ? ` ${origin.name} stock: ${RESOURCE_KINDS.filter((res) => (denied[res] ?? 0) > 0.5)
+            .map((res) => `${res.toUpperCase()} ${Math.round(origin.stock[res])}`)
+            .join(' · ')}.`
+        : '';
+    this.hud.toast(`CONVOY DESTROYED // ${event.label.toUpperCase()} · DELIVERY DENIED`, 'warn');
+    this.hud.radio('TASK FORCE NET', `${event.label} destroyed. ${deniedText || `${Math.round(total)} supply`} denied to ${event.destinationName}.`, 'success');
+    this.hud.consequence(
+      `CONSEQUENCE // ${event.label.toUpperCase()} DESTROYED · ${deniedText || `${Math.round(total)} SUPPLY`} DENIED`, 'success',
+    );
+    this.addJournal({
+      day: Math.floor(this.campaignTime / 24),
+      t: Math.round(this.campaignTime * 100) / 100,
+      type: 'convoy_ambushed',
+      text: `${event.label} destroyed. Denied ${deniedText || `${Math.round(total)} supply`} to ${event.destinationName}.${originStock}`,
+      faction: event.owner,
+      magnitude: Math.round(total),
+      sector: origin?.sector,
+    });
+    this.handleDirectorEvents(this.director.onConvoyDestroyed(event, this.directorContext()));
+    this.handleBoardEvents(this.contracts.notifyConvoyDestroyed(event, this.boardContext()));
+    if (event.owner === 'halcyon' && event.destination === this.fobs.nodeId && this.fobs.isSurveyed) {
+      this.handleFobRaid();
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // FOB (M4)
+  // -------------------------------------------------------------------------
+
+  private isFobRaidOrder(target: OrderTarget): boolean {
+    if (!this.fobs.isSurveyed) return false;
+    if (target.kind === 'node') return target.id === this.fobs.nodeId;
+    if (target.kind === 'convoy') return this.convoys.graph.getConvoy(target.id)?.destination === this.fobs.nodeId;
+    return false;
+  }
+
+  private tickFob(dt: number, holding: boolean): void {
+    if (this.state !== 'playing') return;
+    const result = this.fobs.update(dt, this.campaignTime, {
+      player: { x: this.player.feet.x, z: this.player.feet.z },
+      holding: holding && !this.vehicles.isDriving,
+      graph: this.convoys.graph,
+    });
+    this.fobPrompt = result.prompt;
+    for (const event of result.events) this.handleFobEvent(event);
+    this.applyFobEffects(dt);
+  }
+
+  private handleFobRaid(): void {
+    const events = this.fobs.applyRaid();
+    for (const event of events) {
+      if (event.type === 'fob_lost') {
+        this.fobs.removeNode(this.convoys.graph);
+        this.fobPrompt = null;
+      }
+      this.handleFobEvent(event);
+    }
+  }
+
+  private handleFobEvent(event: FobEvent): void {
+    const day = Math.floor(this.campaignTime / 24);
+    const t = Math.round(this.campaignTime * 100) / 100;
+    const sector = this.fobs.sectorId;
+    if (event.type === 'surveyed') {
+      this.hud.toast('FOB // SITE SURVEYED · CONVOY SUPPLY ENABLED', 'success');
+      this.hud.consequence('FOB ALPHA SURVEYED // SUPPLY CONVOYS ENABLED', 'success');
+      this.hud.radio('FOB ALPHA', 'Site surveyed. Supply convoys enabled from Duskwatch Base.', 'success');
+      this.audio.radioBeep(false);
+      this.addJournal({ day, t, type: 'fob_surveyed', text: 'FOB Alpha surveyed. Supply convoys enabled from Duskwatch Base.', sector, magnitude: 1 });
+      return;
+    }
+    if (event.type === 'module_built') {
+      this.hud.toast(`FOB // ${(event.name ?? event.moduleId ?? 'MODULE').toUpperCase()} BUILT`, 'success');
+      this.hud.radio('FOB ALPHA', `${event.name ?? event.moduleId ?? 'Module'} is online.`, 'success');
+      this.audio.interactComplete();
+      this.addJournal({ day, t, type: 'fob_built', text: `FOB Alpha: ${event.name ?? event.moduleId} built.`, sector, magnitude: 1 });
+      return;
+    }
+    if (event.type === 'repaired') {
+      this.hud.toast('FOB // REPAIRED · MODULES ONLINE', 'success');
+      this.audio.interactComplete();
+      this.addJournal({ day, t, type: 'fob_repaired', text: 'FOB Alpha repaired. Modules online.', sector, magnitude: 1 });
+      return;
+    }
+    if (event.type === 'upkeep_shortage') {
+      const names = (event.offline ?? []).map((id) => this.fobs.getStatus().modules.find((m) => m.id === id)?.name ?? id);
+      this.hud.toast(`FOB // UPKEEP SHORT · OFFLINE: ${names.join(', ').toUpperCase()}`, 'warn');
+      this.hud.radio('FOB ALPHA', `Upkeep short. Offline: ${names.join(', ')}.`, 'warn');
+      this.hud.consequence(`FOB UPKEEP SHORT // OFFLINE: ${names.join(', ').toUpperCase()}`, 'warn');
+      this.addJournal({ day, t, type: 'fob_upkeep', text: `FOB Alpha upkeep short. Modules offline: ${names.join(', ')}.`, sector, magnitude: names.length });
+      return;
+    }
+    if (event.type === 'raid') {
+      const before = Math.round((event.healthBefore ?? 0) * 100);
+      const after = Math.round((event.healthAfter ?? 0) * 100);
+      this.hud.toast(`FOB UNDER ATTACK // HEALTH ${before}% → ${after}%`, 'warn');
+      this.hud.radio('FOB ALPHA', `Under attack. Health ${before}% to ${after}%.`, 'warn');
+      this.hud.consequence(`FOB UNDER ATTACK // HEALTH ${before}% → ${after}%`, 'warn');
+      this.audio.radioBeep(true);
+      this.addJournal({ day, t, type: 'fob_raid', text: `FOB Alpha raided. Health ${before}% → ${after}%.`, sector, magnitude: before - after });
+      // The FOB still stands: the raid is broken and defend contracts complete.
+      this.handleBoardEvents(this.contracts.notifyFobDefended(sector, this.boardContext()));
+      return;
+    }
+    if (event.type === 'fob_lost') {
+      this.hud.toast('FOB LOST // RAZED BY CINDER', 'warn');
+      this.hud.radio('FOB ALPHA', 'FOB Alpha is lost. Supply node removed.', 'warn');
+      this.hud.consequence('CONSEQUENCE // FOB ALPHA DESTROYED · LOYALTY -8', 'warn');
+      this.audio.radioBeep(true);
+      const state = this.streaming.getStateRefs()[sector];
+      const applied = state ? applyLoyaltyDelta(state, -8, this.world.loyalty) : null;
+      this.addJournal({ day, t, type: 'fob_lost', text: 'FOB Alpha destroyed. Supply node removed.', sector, magnitude: 1 });
+      if (applied) {
+        const name = this.streaming.getRuntime(sector)?.def.name ?? sector;
+        this.addJournal({ day, t, type: 'loyalty', text: `Loyalty: ${name} ${Math.round(applied.before)} → ${Math.round(applied.after)} (-8, FOB lost).`, sector, magnitude: applied.delta });
+      }
+      this.handleBoardEvents(this.contracts.notifyFobLost(sector, this.boardContext()));
+    }
+  }
+
+  private applyFobEffects(dt: number): void {
+    const near = this.fobs.isNear(this.player.feet) && !this.vehicles.isDriving;
+    if (!near) {
+      this.fobArmoryTimer = 0;
+      this.fobAidTimer = 0;
+      return;
+    }
+    const effects = this.fobs.getEffects();
+    if (effects.armoryResupply) {
+      this.fobArmoryTimer -= dt;
+      if (this.fobArmoryTimer <= 0) {
+        this.fobArmoryTimer = 15;
+        this.weapons.refill();
+        this.grenades = MAX_GRENADES;
+        this.hud.toast('FOB ARMORY // AMMO AND FRAGS RESUPPLIED', 'success');
+      }
+    }
+    if (effects.aidStationHeal) {
+      this.fobAidTimer -= dt;
+      if (this.fobAidTimer <= 0) {
+        this.fobAidTimer = 10;
+        if (this.wounds.hasWound || this.wounds.isBleeding || this.health.current < this.health.maxHealth) {
+          aidStationTreat(this.wounds.state);
+          this.health.heal(25);
+          this.hud.toast('FOB AID STATION // WOUNDS TREATED', 'success');
+        }
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Director, intel and contracts (M3)
+  // -------------------------------------------------------------------------
+
+  private boardContext(): BoardContext {
+    const refs = this.streaming.getStateRefs();
+    return {
+      campaignHours: this.campaignTime,
+      intelOf: (sectorId) => refs[sectorId]?.intel.halcyon ?? 0,
+      sectorName: (sectorId) => this.streaming.getRuntime(sectorId)?.def.name ?? sectorId,
+      nodeName: (nodeId) => this.convoys.graph.getNode(nodeId)?.name ?? nodeId,
+      fobCount: this.fobs.isSurveyed ? 1 : 0,
+    };
+  }
+
+  private directorContext(): DirectorContext {
+    const nodeSectors: Record<string, string> = {};
+    for (const node of this.convoys.graph.getNodes()) nodeSectors[node.id] = node.sector;
+    const factionNames: Record<string, string> = {};
+    for (const faction of this.world.factions) factionNames[faction.id] = faction.name;
+    return {
+      campaignHours: this.campaignTime,
+      graph: this.convoys.graph,
+      states: this.streaming.getStateRefs(),
+      nodeSectors,
+      factionNames,
+      fobNodeIds: this.fobs.isSurveyed ? [this.fobs.nodeId] : [],
+    };
+  }
+
+  private effectDeps(): ContractEffectDeps {
+    const sectorNames: Record<string, string> = {};
+    for (const sector of this.world.sectors) sectorNames[sector.id] = sector.name;
+    const nodeNames: Record<string, string> = {};
+    for (const node of this.world.nodes) nodeNames[node.id] = node.name;
+    const factionNames: Record<string, string> = {};
+    for (const faction of this.world.factions) factionNames[faction.id] = faction.name;
+    return {
+      campaignHours: this.campaignTime,
+      graph: this.convoys.graph,
+      states: this.streaming.getStateRefs(),
+      director: this.director,
+      loyalty: this.world.loyalty,
+      sectorNames,
+      nodeNames,
+      factionNames,
+    };
+  }
+
+  private orderTargetName(target: OrderTarget): string {
+    if (target.kind === 'sector') return this.streaming.getRuntime(target.id)?.def.name ?? target.id;
+    if (target.kind === 'node') return this.convoys.graph.getNode(target.id)?.name ?? target.id;
+    return this.convoys.graph.getConvoy(target.id)?.label ?? target.id;
+  }
+
+  private tickIntel(dt: number, optic: boolean): void {
+    const events = this.intel.update({
+      dtSec: dt,
+      dtHours: (dt * 24) / DAY_SECONDS,
+      campaignHours: this.campaignTime,
+      player: { x: this.player.feet.x, z: this.player.feet.z },
+      sectors: this.world.sectors,
+      states: this.streaming.getStateRefs(),
+      optic,
+    });
+    for (const event of events) {
+      const name = (this.streaming.getRuntime(event.sectorId)?.def.name ?? event.sectorId).toUpperCase();
+      const label = ['TERRAIN ONLY', 'SITES REVEALED', 'CONVOY INTEL', 'GARRISON AND STOCK', 'LIVE TRACKING'][event.band] ?? '';
+      this.hud.toast(`INTEL // ${name} ${Math.round(event.intel)} · ${label}`, 'info');
+      this.audio.radioBeep(true);
+    }
+  }
+
+  private tickCampaign(): void {
+    const directorEvents = this.director.tick(this.campaignTime, this.directorContext());
+    this.handleDirectorEvents(directorEvents);
+    const boardEvents = this.contracts.update(this.boardContext());
+    this.handleBoardEvents(boardEvents);
+  }
+
+  private handleDirectorEvents(events: DirectorEvent[]): void {
+    for (const event of events) {
+      const factionName = this.world.factions.find((faction) => faction.id === event.order.faction)?.name ?? event.order.faction;
+      const targetName = this.orderTargetName(event.order.target);
+      const day = Math.floor(this.campaignTime / 24);
+      const t = Math.round(this.campaignTime * 100) / 100;
+      if (event.type === 'order_created') {
+        this.hud.toast(`${factionName.toUpperCase()} ORDER // ${event.order.type.toUpperCase()} · ${targetName.toUpperCase()}`, 'warn');
+        this.hud.radio(`${factionName.toUpperCase()} NET`, `${event.order.type} ordered on ${targetName}.`, 'warn');
+        this.audio.radioBeep(true);
+        this.addJournal({
+          day,
+          t,
+          type: 'faction_order',
+          text: `${factionName} ordered ${event.order.type.toUpperCase()} on ${targetName} (${event.order.reason}).`,
+          faction: event.order.faction,
+          magnitude: event.order.priority,
+          sector: event.sectorId,
+        });
+        if (event.order.type === 'raid_convoy' && this.isFobRaidOrder(event.order.target)) {
+          const triggered = this.contracts.triggerDefendFob(this.fobs.sectorId, this.boardContext());
+          if (triggered.length > 0) this.handleBoardEvents(triggered);
+        }
+        continue;
+      }
+      if (event.type === 'order_failed') {
+        this.hud.toast(`${factionName.toUpperCase()} ORDER FAILED // ${event.order.type.toUpperCase()} · ${targetName.toUpperCase()}`, 'warn');
+        continue;
+      }
+      if (event.type === 'control_changed') {
+        const previous = event.previousControl
+          ? this.world.factions.find((faction) => faction.id === event.previousControl)?.name ?? event.previousControl
+          : 'Neutral';
+        this.hud.toast(`SECTOR CONTROL // ${targetName.toUpperCase()} NOW ${factionName.toUpperCase()}`, 'warn');
+        this.hud.consequence(`SECTOR CONTROL // ${targetName.toUpperCase()} NOW ${factionName.toUpperCase()}`, 'warn');
+        this.hud.radio(`${factionName.toUpperCase()} NET`, `${targetName} is under ${factionName} control.`, 'warn');
+        this.addJournal({
+          day,
+          t,
+          type: 'sector_control',
+          text: `${factionName} took ${targetName} from ${previous}.`,
+          faction: event.order.faction,
+          sector: event.sectorId,
+          magnitude: 1,
+        });
+        continue;
+      }
+      // order_done
+      if (event.fobNodeId) {
+        this.handleFobRaid();
+        continue;
+      }
+      if (event.order.type === 'resupply') {
+        if (event.convoy) this.handleConvoyEvent(event.convoy);
+        continue;
+      }
+      if (event.order.type === 'raid_convoy') {
+        if (event.convoy) this.handleConvoyEvent(event.convoy);
+        continue;
+      }
+      if (event.order.type === 'reinforce') {
+        const sector = event.sectorId ? this.streaming.getStateRefs()[event.sectorId] : undefined;
+        const count = sector?.garrison[event.order.faction] ?? 0;
+        this.hud.toast(`${factionName.toUpperCase()} ORDER // REINFORCE DONE · ${targetName.toUpperCase()} GARRISON ${count}`, 'info');
+        this.hud.radio(`${factionName.toUpperCase()} NET`, `Reinforcements reached ${targetName}. Garrison ${count}.`, 'warn');
+        this.addJournal({
+          day,
+          t,
+          type: 'faction_order_done',
+          text: `${factionName} reinforced ${targetName}. Garrison ${count}.`,
+          faction: event.order.faction,
+          sector: event.sectorId,
+          magnitude: 1,
+        });
+      }
+    }
+  }
+
+  private handleBoardEvents(events: BoardEvent[], announce = true): void {
+    for (const event of events) {
+      const contract = event.contract;
+      const day = Math.floor(this.campaignTime / 24);
+      const t = Math.round(this.campaignTime * 100) / 100;
+      if (event.type === 'offered') {
+        if (announce) {
+          this.hud.toast(`CONTRACT OFFER // ${contract.title.toUpperCase()} · PRESS J`, 'info');
+          this.hud.radio('HALCYON HQ', `Contract offer: ${contract.title}. Press J for the board.`, 'info');
+          this.audio.radioBeep(true);
+        }
+        continue;
+      }
+      if (event.type === 'accepted') {
+        this.hud.toast(`CONTRACT ACCEPTED // ${contract.title.toUpperCase()}`, 'info');
+        this.hud.radio('HALCYON HQ', `Contract accepted: ${contract.title}.`, 'info');
+        this.addJournal({ day, t, type: 'contract_accepted', text: `Contract accepted: ${contract.title}.`, magnitude: 1, sector: contract.target.sector });
+        continue;
+      }
+      if (event.type === 'activated') {
+        this.hud.toast(`CONTRACT ACTIVE // ${contract.title.toUpperCase()}`, 'success');
+        this.hud.radio('HALCYON HQ', `Contract active: ${contract.title}.`, 'success');
+        this.hud.consequence(`CONTRACT ACTIVE // ${contract.title.toUpperCase()}`, 'success');
+        this.audio.radioBeep(true);
+        this.addJournal({ day, t, type: 'contract_active', text: `Contract active: ${contract.title}. Intel requirement met.`, magnitude: 1, sector: contract.target.sector });
+        // Make sure the contract has a convoy target on the road.
+        const wantedTemplate =
+          contract.kind === 'ambush_convoy'
+            ? contract.target.templateId
+            : contract.kind === 'resupply_run'
+              ? contract.target.convoyTemplateId ?? contract.target.templateId
+              : undefined;
+        if (wantedTemplate && !this.convoys.graph.getConvoys().some((token) => token.templateId === wantedTemplate)) {
+          const dispatched = this.convoys.graph.dispatch(wantedTemplate, this.campaignTime, true);
+          if (dispatched) this.handleConvoyEvent(dispatched);
+        }
+        continue;
+      }
+      if (event.type === 'completed') {
+        const applied = applyContractEffects(contract, 'complete', this.effectDeps());
+        for (const draft of applied.journal) this.addJournal(draft);
+        this.handleDirectorEvents(applied.directorEvents);
+        this.hud.toast(`CONTRACT COMPLETE // ${contract.title.toUpperCase()}`, 'success');
+        this.hud.radio('HALCYON HQ', `Contract complete: ${contract.title}. Good work.`, 'success');
+        this.hud.consequence(`CONTRACT COMPLETE // ${contract.title.toUpperCase()}`, 'success');
+        this.audio.radioBeep(true);
+        this.autosaveTimer = this.world.campaign.autosaveSec;
+        continue;
+      }
+      // failed or expired
+      if (contract.acceptedAt !== null) {
+        const applied = applyContractEffects(contract, 'fail', this.effectDeps());
+        for (const draft of applied.journal) this.addJournal(draft);
+        this.handleDirectorEvents(applied.directorEvents);
+        this.hud.toast(`CONTRACT FAILED // ${contract.title.toUpperCase()}`, 'warn');
+        this.hud.radio('HALCYON HQ', `Contract failed: ${contract.title}.`, 'warn');
+        this.hud.consequence(`CONTRACT FAILED // ${contract.title.toUpperCase()}`, 'warn');
+      }
+    }
+  }
+
+  private handleAcceptContract(id: string): void {
+    if (this.state !== 'playing') return;
+    const events = this.contracts.accept(id, this.boardContext());
+    if (events.length === 0) {
+      this.hud.toast('CONTRACT // NOT AVAILABLE', 'warn');
+      return;
+    }
+    this.handleBoardEvents(events);
+    this.contractPanel.update(this.buildContractPanelState());
+  }
+
+  private buildContractPanelState(): ContractPanelState {
+    const now = this.campaignTime;
+    const refs = this.streaming.getStateRefs();
+    const rewardText = (rewards: Contract['rewards']): string => {
+      const parts: string[] = [];
+      const supply = rewards.supply ?? {};
+      const supplyParts = RESOURCE_KINDS.filter((res) => (supply[res] ?? 0) > 0).map(
+        (res) => `${res.toUpperCase()} ${Math.round(supply[res] ?? 0)}`,
+      );
+      if (supplyParts.length > 0) parts.push(`REWARD ${supplyParts.join(' · ')}`);
+      for (const entry of rewards.loyalty ?? []) {
+        parts.push(`LOYALTY ${entry.delta >= 0 ? '+' : ''}${entry.delta}`);
+      }
+      return parts.join(' · ');
+    };
+    const offers = this.contracts.getOffers().map((contract) => {
+      const intel = contract.target.sector ? refs[contract.target.sector]?.intel.halcyon ?? 0 : 0;
+      const need = contract.requirements.minIntel ?? 0;
+      const locked = intel + 0.001 < need;
+      return {
+        id: contract.id,
+        title: contract.title.toUpperCase(),
+        brief: contract.brief,
+        status: locked ? `REQUIRES RECON · INTEL ${Math.floor(intel)}/${need}` : 'READY TO ACCEPT',
+        locked,
+        reward: rewardText(contract.rewards),
+      };
+    });
+    const active = this.contracts.getOpen().map((contract) => {
+      const intel = contract.target.sector ? refs[contract.target.sector]?.intel.halcyon ?? 0 : 0;
+      const need = contract.requirements.minIntel ?? 0;
+      let stateLabel = 'ACTIVE';
+      let progress = '';
+      if (contract.state === 'accepted') {
+        stateLabel = 'RECON REQUIRED';
+        progress = `INTEL ${Math.floor(intel)}/${need} · ACTIVATES AT ${need}`;
+      } else if (contract.kind === 'recon_sector') {
+        const targetIntel = contract.requirements.intelTarget ?? 100;
+        progress = `INTEL ${Math.floor(intel)}/${targetIntel}`;
+      } else if (contract.kind === 'ambush_convoy') {
+        progress = `DESTROY ${(contract.target.owner ?? 'CINDER').toUpperCase()} CONVOY · ${Math.round(contract.progress * 100)}%`;
+      } else if (contract.kind === 'resupply_run') {
+        progress = 'WAIT FOR THE CONVOY TO ARRIVE';
+      } else {
+        progress = 'HOLD THE BASE';
+      }
+      const left = Math.max(0, contract.window.endHours - now);
+      return {
+        id: contract.id,
+        title: contract.title.toUpperCase(),
+        stateLabel,
+        progress,
+        windowLeft: `${left.toFixed(1)} H LEFT`,
+        reward: rewardText(contract.rewards),
+      };
+    });
+    const standing = this.contracts.getStanding();
+    const standingParts = Object.entries(standing).map(([faction, value]) => {
+      const name = (this.world.factions.find((item) => item.id === faction)?.name ?? faction).toUpperCase();
+      return `${name} ${value >= 0 ? '+' : ''}${value}`;
+    });
+    return {
+      offers,
+      active,
+      recent: [],
+      standing: `STANDING // ${standingParts.join(' · ') || 'HALCYON +0'}`,
+    };
+  }
+
+  private addJournal(entry: SaveJournalEntry): void {
+    this.journal.push(entry);
+    if (this.journal.length > 500) this.journal.splice(0, this.journal.length - 500);
+    // Loyalty changes are consequences: show them on screen as well as in the journal.
+    if (entry.type === 'loyalty') this.hud.consequence(entry.text, 'info');
+    // A journal event is a milestone: autosave on the next frame.
+    this.autosaveTimer = this.world.campaign.autosaveSec;
+  }
+
+  /** State for the field journal screen (L): newest entries first plus sector summary. */
+  private buildJournalPanelState(): JournalPanelState {
+    const entries = [...this.journal]
+      .slice(-80)
+      .reverse()
+      .map((entry) => ({
+        stamp: `DAY ${entry.day} · ${entry.t.toFixed(2)} H`,
+        type: entry.type.replace(/_/g, ' '),
+        text: entry.text,
+      }));
+    const refs = this.streaming.getStateRefs();
+    const summary: string[] = [];
+    for (const sector of this.world.sectors) {
+      const state = refs[sector.id];
+      if (!state) continue;
+      summary.push(
+        `${sector.name.toUpperCase()} // ${state.control.toUpperCase()} · LOYALTY ${Math.round(state.loyalty)} · INTEL ${Math.floor(state.intel.halcyon)}`,
+      );
+    }
+    const fob = this.fobs.getStatus();
+    if (fob.surveyed) {
+      const built = fob.modules.filter((m) => m.built && m.online).length;
+      summary.push(`FOB ALPHA // ${fob.destroyed ? 'DESTROYED' : `HEALTH ${Math.round(fob.health * 100)}%`} · ${built} MODULES ONLINE`);
+    }
+    const standing = this.contracts.getStanding();
+    const parts = Object.entries(standing).map(([faction, value]) => {
+      const name = this.world.factions.find((item) => item.id === faction)?.name ?? faction;
+      return `${name.toUpperCase()} ${value >= 0 ? '+' : ''}${value}`;
+    });
+    return {
+      entries,
+      summary,
+      standing: `STANDING // ${parts.join(' · ') || 'HALCYON +0'}`,
+      total: this.journal.length,
+    };
+  }
+
+  private playerIntelAt(x: number, z: number): number {
+    const runtime = this.streaming.getSectorAt(x, z);
+    return runtime ? runtime.state.intel.halcyon : 0;
   }
 
   /** Resolves hostile vehicle shots, crew alerts and dismounts into game state. */
@@ -2182,6 +3580,9 @@ class Game {
       sprinting: this.player.sprinting,
       moving: this.player.horizontalSpeed > 0.6,
       grounded: this.player.grounded,
+      // M2: wounds, suppression, load and stamina widen the cone and slow reloads.
+      spreadMod: 1 / this.playerAimMod,
+      reloadMod: this.playerReloadMod,
     });
     if (weaponUpdate.recoilPitch !== 0 || weaponUpdate.recoilYaw !== 0) {
       this.player.addRecoil(weaponUpdate.recoilPitch, weaponUpdate.recoilYaw);

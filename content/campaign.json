@@ -1,0 +1,41 @@
+{
+  "worldSeed": 20310314,
+  "campaignDaySeconds": 2400,
+  "tierRadii": {
+    "live": 45,
+    "warm": 70
+  },
+  "tickRates": {
+    "sectorHz": 1,
+    "factionHz": 0.2,
+    "supplyHz": 0.5
+  },
+  "autosaveSec": 60,
+  "intel": {
+    "sightRangeM": 40,
+    "sightGainPerSec": 0.25,
+    "opticRangeMult": 1.6,
+    "opticGainMult": 2.0,
+    "edgeRangeM": 30,
+    "decayPerHour": 2,
+    "observeGraceSec": 12
+  },
+  "director": {
+    "tickHours": 0.05,
+    "maxOrdersPerFaction": 2,
+    "orderDurationHours": { "resupply": 0.25, "reinforce": 0.75, "raid_convoy": 0.3 },
+    "reinforceTroops": 2,
+    "reinforceCost": { "fuel": 10, "ammo": 20 },
+    "lowStockFraction": 0.4,
+    "resupplyRetryHours": 0.3,
+    "raidRetryHours": 0.8,
+    "maxHistory": 12,
+    "battleK": 68.56,
+    "battleStepHours": 0.005,
+    "battleMaxHours": 0.5
+  },
+  "save": {
+    "version": 1,
+    "maxBytes": 52428800
+  }
+}

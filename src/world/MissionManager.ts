@@ -22,6 +22,14 @@ export interface MissionVehicleHooks {
   getVehiclePosition?(id: string): Vector3Like | null;
 }
 
+export interface MissionStateSnapshot {
+  activeIndex: number;
+  elapsed: number;
+  status: MissionStatus;
+  reason: string | null;
+  completedIds: string[];
+}
+
 export class MissionManager {
   private readonly objectives: MissionObjectiveView[] = [];
   private activeIndex = 0;
@@ -213,6 +221,36 @@ export class MissionManager {
         this.environment.setInteractableEnabled(def.interactableId, false);
       }
     }
+  }
+
+  /** Save hook: objective progress for the active operation. */
+  getState(): MissionStateSnapshot {
+    return {
+      activeIndex: this.activeIndex,
+      elapsed: this.elapsed,
+      status: this.status,
+      reason: this.reason,
+      completedIds: this.objectives.filter((o) => o.completed).map((o) => o.id),
+    };
+  }
+
+  /** Save hook: restores progress after `load(definition)` created a fresh chain. */
+  restoreState(state: MissionStateSnapshot): void {
+    this.elapsed = Math.max(0, Number.isFinite(state.elapsed) ? state.elapsed : 0);
+    const completed = new Set(state.completedIds);
+    for (const objective of this.objectives) {
+      objective.completed = completed.has(objective.id);
+      if (objective.kind === 'interact' && objective.interactableId) {
+        this.environment.setInteractableEnabled(objective.interactableId, false);
+      }
+    }
+    const maxIndex = this.objectives.length;
+    const index = Number.isFinite(state.activeIndex) ? Math.floor(state.activeIndex) : 0;
+    this.activeIndex = Math.min(maxIndex, Math.max(0, index));
+    this.status = state.status;
+    this.reason = state.reason;
+    this.revision++;
+    if (this.status === 'active') this.activateCurrent();
   }
 
   getSnapshot(): MissionSnapshot {

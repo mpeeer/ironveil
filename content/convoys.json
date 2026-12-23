@@ -1,0 +1,87 @@
+{
+  "routes": [
+    {
+      "id": "route_k7_town",
+      "name": "K-7 to Valley Town",
+      "points": [[0, -4], [0, 10], [0, 24], [0, 38], [0, 44], [-12, 46], [-28, 46], [-40, 44]],
+      "blocked": false,
+      "threat": { "halcyon": 0.2, "cinder": 0.1, "saltworks": 0.1, "neutral": 0 }
+    },
+    {
+      "id": "route_k7_south",
+      "name": "K-7 south bypass to Valley Town",
+      "points": [[0, -4], [8, 2], [16, 10], [20, 20], [16, 32], [4, 40], [-12, 44], [-28, 46], [-40, 44]],
+      "blocked": false,
+      "threat": { "halcyon": 0.1, "cinder": 0.15, "saltworks": 0.1, "neutral": 0 }
+    },
+    {
+      "id": "route_home_fob",
+      "name": "Base to FOB Alpha",
+      "points": [[0, 56], [-8, 50], [-16, 42], [-20, 34], [-20, 30]],
+      "blocked": false,
+      "threat": { "halcyon": 0.05, "cinder": 0.15, "saltworks": 0.1, "neutral": 0 }
+    },
+    {
+      "id": "route_home_town",
+      "name": "Base to Valley Town",
+      "points": [[0, 56], [0, 50], [-10, 48], [-24, 47], [-40, 44]],
+      "blocked": false,
+      "threat": { "halcyon": 0.05, "cinder": 0.15, "saltworks": 0.1, "neutral": 0 }
+    }
+  ],
+  "defaults": {
+    "speedMps": 5.0,
+    "liveRadiusM": 700,
+    "maxActiveConvoys": 4,
+    "trailSpacingM": 8
+  },
+  "templates": [
+    {
+      "id": "cinder_town_run",
+      "label": "Cinder Fuel Run",
+      "owner": "cinder",
+      "origin": "depot_k7",
+      "destination": "town_1",
+      "routeId": "route_k7_town",
+      "manifest": { "fuel": 40, "ammo": 30 },
+      "escort": { "soldiers": 4, "vehicles": ["ltv", "truck"] },
+      "intervalHours": 0.25,
+      "initialDelayHours": 0.02,
+      "enabled": true,
+      "alternateRouteId": "route_k7_south",
+      "hardened": {
+        "routeThreatThreshold": 0.3,
+        "cargoMult": 0.5,
+        "escortSoldiersAdd": 2,
+        "escortVehicles": ["ltv", "apc", "truck"],
+        "labelSuffix": " (Hardened)"
+      }
+    },
+    {
+      "id": "halcyon_fob_supply",
+      "label": "FOB Alpha Supply Run",
+      "owner": "halcyon",
+      "origin": "depot_home",
+      "destination": "fob_alpha",
+      "routeId": "route_home_fob",
+      "manifest": { "parts": 45, "fuel": 25, "ammo": 20, "meds": 15 },
+      "escort": { "soldiers": 2, "vehicles": ["truck"] },
+      "intervalHours": 0.35,
+      "initialDelayHours": 0.08,
+      "enabled": true
+    },
+    {
+      "id": "halcyon_town_run",
+      "label": "Town Resupply",
+      "owner": "halcyon",
+      "origin": "depot_home",
+      "destination": "town_1",
+      "routeId": "route_home_town",
+      "manifest": { "meds": 20, "ammo": 20 },
+      "escort": { "soldiers": 2, "vehicles": ["truck"] },
+      "intervalHours": 0.5,
+      "initialDelayHours": 0.5,
+      "enabled": true
+    }
+  ]
+}

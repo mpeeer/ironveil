@@ -24,6 +24,8 @@ const PREVENT_DEFAULT_CODES = new Set([
   'KeyV',
   'KeyM',
   'KeyI',
+  'KeyJ',
+  'KeyL',
   'Space',
   'Tab',
   'ShiftLeft',
@@ -37,6 +39,10 @@ const PREVENT_DEFAULT_CODES = new Set([
   'Digit3',
   'Digit4',
   'Digit5',
+  'Digit6',
+  'Digit7',
+  'Digit8',
+  'Digit9',
 ]);
 
 /**
@@ -148,6 +154,8 @@ export class Input {
       perspectivePressed: this.pressed.has('KeyV'),
       grenadePressed: this.pressed.has('KeyG'),
       inventoryPressed: this.pressed.has('KeyI'),
+      contractsPressed: this.pressed.has('KeyJ'),
+      journalPressed: this.pressed.has('KeyL'),
       vehiclePressed: this.pressed.has('KeyF'),
       zoomInPressed: this.pressed.has('Equal') || this.pressed.has('NumpadAdd'),
       zoomOutPressed: this.pressed.has('Minus') || this.pressed.has('NumpadSubtract'),
@@ -168,7 +176,8 @@ export class Input {
   }
 
   private readWeaponSlot(): number | null {
-    for (let i = 1; i <= 5; i++) {
+    // Digits 1-5 change weapon slots; 6-9 are used by the squad order menu (M2).
+    for (let i = 1; i <= 9; i++) {
       if (this.pressed.has(`Digit${i}`)) return i - 1;
     }
     return null;
