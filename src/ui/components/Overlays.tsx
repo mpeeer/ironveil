@@ -117,10 +117,10 @@ export function CommandOverlay() {
       <div className="cmd-orders">
         {SQUAD_ORDERS.map((option) => (
           <button
-            key={option.order}
+            key={option.id}
             type="button"
             className={cn('cmd-order', commandOrder === option.order && 'is-current')}
-            onClick={() => uiHandlers.onSquadOrder(option.order)}
+            onClick={() => uiHandlers.onSquadOrder(option.order, option.side ? { side: option.side } : undefined)}
           >
             <Kbd>{option.key}</Kbd>
             <span className="cmd-order-body">
@@ -282,6 +282,12 @@ export function MapOverlay() {
                 <b>{state.objective ? gridRef(state.objective.x, state.objective.z) : '—'}</b>
               </div>
             </section>
+            {state.journal && state.journal.length > 0 && (
+              <section className="map-side-block">
+                <span className="map-side-label">SIGNAL LOG</span>
+                <p className="map-side-copy">{state.journal[state.journal.length - 1]}</p>
+              </section>
+            )}
             <section className="map-side-block">
               <span className="map-side-label">MAP LEGEND</span>
               <div className="map-legend">
@@ -308,6 +314,14 @@ export function MapOverlay() {
                 <span>
                   <i className="lg-wp" />
                   WAYPOINT
+                </span>
+                <span>
+                  <i className="lg-veh" />
+                  CONVOY
+                </span>
+                <span>
+                  <i className="lg-obj" />
+                  SUPPLY
                 </span>
               </div>
             </section>

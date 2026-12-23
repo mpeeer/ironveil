@@ -8,6 +8,7 @@ import {
   type InventoryWeaponView,
   type WeaponIntent,
   type WeaponRuntime,
+  type WeaponSaveState,
   type WeaponSkin,
   type WeaponSoundKind,
   type WeaponSpec,
@@ -65,6 +66,8 @@ export class WeaponSystem {
   private flashTimer = 0;
   private spreadDeg = 1;
   private idleT = 0;
+  private spreadModifier = 1;
+  private reloadModifier = 1;
 
   constructor(specs: WeaponSpec[] = [...WEAPON_SPECS]) {
     this.runtime = specs.map((spec) => ({
@@ -135,6 +138,16 @@ export class WeaponSystem {
     return this.spreadDeg;
   }
 
+  /** M2 debug view: current cone-of-fire multiplier (higher = less accurate). */
+  get accuracySpreadMod(): number {
+    return this.spreadModifier;
+  }
+
+  /** M2 debug view: current reload time multiplier (higher = slower). */
+  get reloadTimeMod(): number {
+    return this.reloadModifier;
+  }
+
   get fireMode(): string {
     const rt = this.runtime[this.equippedIndex];
     return weaponFireModeLabel(rt.spec.fireModes[rt.fireModeIndex] ?? 'auto', rt.spec);
@@ -149,6 +162,7 @@ export class WeaponSystem {
   getInventory(): InventoryWeaponView[] {
     return this.runtime.map((rt, index) => ({
       slot: index + 1,
+      id: rt.spec.id,
       name: rt.spec.name,
       shortName: rt.spec.shortName,
       caliber: rt.spec.caliber,
@@ -193,6 +207,45 @@ export class WeaponSystem {
     this.viewModel.updateWorldMatrix(true, true);
     const out = built.flash.getWorldPosition(new THREE.Vector3());
     return { x: out.x, y: out.y, z: out.z };
+  }
+
+  /** Save hook: per-slot magazine, reserve, fire mode and equipped slot. */
+  getSaveState(): WeaponSaveState {
+    return {
+      equippedSlot: this.equippedIndex,
+      slots: this.runtime.map((rt) => ({
+        id: rt.spec.id,
+        ammoInMag: rt.ammoInMag,
+        reserve: rt.reserve,
+        fireModeIndex: rt.fireModeIndex,
+      })),
+    };
+  }
+
+  /** Save hook: restores per-slot ammo and fire modes, clamped to valid ranges. */
+  applySaveState(state: WeaponSaveState): void {
+    for (const saved of state.slots) {
+      const rt = this.runtime.find((item) => item.spec.id === saved.id);
+      if (!rt) continue;
+      const mag = Number.isFinite(saved.ammoInMag) ? Math.floor(saved.ammoInMag) : rt.spec.magazineSize;
+      const reserve = Number.isFinite(saved.reserve) ? Math.floor(saved.reserve) : rt.spec.reserveAmmo;
+      rt.ammoInMag = Math.min(rt.spec.magazineSize, Math.max(0, mag));
+      rt.reserve = Math.max(0, reserve);
+      const modes = rt.spec.fireModes.length;
+      const mode = Number.isFinite(saved.fireModeIndex) ? Math.floor(saved.fireModeIndex) : 0;
+      rt.fireModeIndex = ((mode % modes) + modes) % modes;
+    }
+    const slot = Number.isFinite(state.equippedSlot) ? Math.floor(state.equippedSlot) : 0;
+    this.equippedIndex = Math.min(this.runtime.length - 1, Math.max(0, slot));
+    this.reloadTimer = -1;
+    this.reloadTotal = 0;
+    this.reloadCueMask = 0;
+    this.burstLeft = 0;
+    this.pressBuffer = 0;
+    this.bloom = 0;
+    this.adsBlend = 0;
+    this.spreadDeg = this.equipped.spreadHip;
+    this.syncModelVisibility();
   }
 
   reset(): void {
@@ -245,6 +298,8 @@ export class WeaponSystem {
   }
 
   update(dt: number, intent: WeaponIntent): WeaponUpdate {
+    this.spreadModifier = intent.spreadMod !== undefined && intent.spreadMod > 0 ? intent.spreadMod : 1;
+    this.reloadModifier = intent.reloadMod !== undefined && intent.reloadMod > 0 ? intent.reloadMod : 1;
     const step = Math.max(0, Math.min(dt, 0.1));
     const result: WeaponUpdate = {
       shots: [],
@@ -379,7 +434,7 @@ export class WeaponSystem {
     const speedK = clamp((intent.speed ?? (intent.moving ? 3.2 : 0)) / 4.3, 0, 1.4);
     const moveMul = intent.moving && intent.grounded ? 1 + ((spec.moveSpread ?? 1.3) - 1) * clamp(speedK, 0.25, 1.3) : 1;
     const airMul = intent.grounded ? 1 : 2.2;
-    this.spreadDeg = baseSpread * stanceMul * moveMul * airMul + this.bloom * (1 - 0.3 * adsEase);
+    this.spreadDeg = (baseSpread * stanceMul * moveMul * airMul + this.bloom * (1 - 0.3 * adsEase)) * this.spreadModifier;
 
     // --- Landing weight
     if (!intent.grounded) {
@@ -401,8 +456,8 @@ export class WeaponSystem {
     if (this.reloadTimer >= 0 || rt.ammoInMag >= spec.magazineSize || rt.reserve <= 0 || this.raiseTimer > 0) {
       return false;
     }
-    this.reloadTimer = spec.reloadTime;
-    this.reloadTotal = Math.max(0.2, spec.reloadTime);
+    this.reloadTimer = spec.reloadTime * this.reloadModifier;
+    this.reloadTotal = Math.max(0.2, this.reloadTimer);
     this.reloadCueMask = 0;
     this.burstLeft = 0;
     this.pressBuffer = 0;

@@ -1,0 +1,72 @@
+{
+  "zones": {
+    "head": {
+      "label": "HEAD",
+      "vitality": { "light": 12, "serious": 25, "critical": 40 },
+      "bleedPerMin": { "light": 0.4, "serious": 1.2, "critical": 2.5 },
+      "effects": {
+        "light": { "aim": 0.9 },
+        "serious": { "aim": 0.75, "awareness": 0.75, "reloadTime": 1.2 },
+        "critical": { "unconscious": true }
+      }
+    },
+    "torso": {
+      "label": "TORSO",
+      "vitality": { "light": 20, "serious": 40, "critical": 70 },
+      "bleedPerMin": { "light": 0.8, "serious": 2.4, "critical": 4.5 },
+      "effects": {
+        "light": { "stamina": 0.85 },
+        "serious": { "aim": 0.85, "reloadTime": 1.25, "stamina": 0.65 },
+        "critical": { "aim": 0.6, "dying": true }
+      }
+    },
+    "left_arm": {
+      "label": "LEFT ARM",
+      "vitality": { "light": 20, "serious": 40, "critical": 70 },
+      "bleedPerMin": { "light": 1, "serious": 3, "critical": 6 },
+      "effects": {
+        "light": { "aim": 0.92, "reloadTime": 1.1 },
+        "serious": { "aim": 0.7, "reloadTime": 1.6, "oneHanded": true },
+        "critical": { "aim": 0.4, "reloadTime": 2, "unusable": true }
+      }
+    },
+    "right_arm": {
+      "label": "RIGHT ARM",
+      "vitality": { "light": 20, "serious": 40, "critical": 70 },
+      "bleedPerMin": { "light": 1, "serious": 3, "critical": 6 },
+      "effects": {
+        "light": { "aim": 0.92, "reloadTime": 1.1 },
+        "serious": { "aim": 0.7, "reloadTime": 1.6, "oneHanded": true },
+        "critical": { "aim": 0.4, "reloadTime": 2, "unusable": true }
+      }
+    },
+    "left_leg": {
+      "label": "LEFT LEG",
+      "vitality": { "light": 20, "serious": 40, "critical": 70 },
+      "bleedPerMin": { "light": 0.8, "serious": 2.4, "critical": 5 },
+      "effects": {
+        "light": { "move": 0.9 },
+        "serious": { "move": 0.6, "noSprint": true },
+        "critical": { "move": 0.35, "noSprint": true, "immobile": true }
+      }
+    },
+    "right_leg": {
+      "label": "RIGHT LEG",
+      "vitality": { "light": 20, "serious": 40, "critical": 70 },
+      "bleedPerMin": { "light": 0.8, "serious": 2.4, "critical": 5 },
+      "effects": {
+        "light": { "move": 0.9 },
+        "serious": { "move": 0.6, "noSprint": true },
+        "critical": { "move": 0.35, "noSprint": true, "immobile": true }
+      }
+    }
+  },
+  "severityByDamage": { "light": 8, "serious": 26, "critical": 50 },
+  "treatment": {
+    "medkitSec": 12,
+    "tourniquetSec": 8,
+    "medkitHeal": 40,
+    "medkitBlockedZones": ["head", "torso"]
+  },
+  "health": { "consciousAt": 30 }
+}

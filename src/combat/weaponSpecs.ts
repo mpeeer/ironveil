@@ -225,6 +225,10 @@ export interface WeaponIntent {
   triggerPressed: boolean;
   aimHeld: boolean;
   reloadPressed: boolean;
+  /** M2: cone-of-fire multiplier from wounds, suppression, stamina and load (1 = default). */
+  spreadMod?: number;
+  /** M2: reload time multiplier from wounds, suppression and stamina (1 = default). */
+  reloadMod?: number;
   fireModePressed: boolean;
   switchTo: number | null;
   stance: Stance;
@@ -253,6 +257,7 @@ export interface WeaponUpdate {
 
 export interface InventoryWeaponView {
   slot: number;
+  id: string;
   name: string;
   shortName: string;
   caliber: string;
@@ -269,6 +274,17 @@ export interface WeaponRuntime {
   ammoInMag: number;
   reserve: number;
   fireModeIndex: number;
+}
+
+/** M2 save hook: per-slot magazine, reserve, fire mode and equipped slot. */
+export interface WeaponSaveState {
+  equippedSlot: number;
+  slots: Array<{
+    id: string;
+    ammoInMag: number;
+    reserve: number;
+    fireModeIndex: number;
+  }>;
 }
 
 /** View-model placement: hip position/rotation and the ADS distance from the eye. */

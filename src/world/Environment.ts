@@ -124,6 +124,13 @@ export type PropColliderSpec =
   | { type: 'box'; halfExtents: Vector3Like; rotationY: number }
   | { type: 'cylinder'; radius: number; halfHeight: number };
 
+export interface EnvironmentBuildState {
+  generatorOn: boolean;
+  relayOnline: boolean;
+  supplyOpen: boolean;
+  props: Record<string, { destroyed: boolean; hp: number }>;
+}
+
 export interface WorldProp {
   id: string;
   kind: PropKind;
@@ -217,6 +224,7 @@ export class Environment {
   private radarDish: THREE.Group | null = null;
   private generatorOn = false;
   private relayOnline = false;
+  private supplyOpen = false;
 
   private readonly marker = new THREE.Group();
   private markerRing!: THREE.Mesh;
@@ -2012,6 +2020,7 @@ export class Environment {
         this.relayOnline = true;
         return true;
       case 'supply':
+        this.supplyOpen = true;
         this.supplyLid.rotation.x = -1.05;
         return true;
       default:
@@ -2030,6 +2039,69 @@ export class Environment {
     return destroyed;
   }
 
+  /** Save hook: static build state that differs from the fresh world. */
+  getBuildState(): EnvironmentBuildState {
+    const props: Record<string, { destroyed: boolean; hp: number }> = {};
+    for (const prop of this.props.values()) {
+      props[prop.id] = { destroyed: prop.destroyed, hp: prop.hp };
+    }
+    return {
+      generatorOn: this.generatorOn,
+      relayOnline: this.relayOnline,
+      supplyOpen: this.supplyOpen,
+      props,
+    };
+  }
+
+  /** Save hook: restores generator, relay, supply lid and destroyed props. */
+  applyBuildState(state: EnvironmentBuildState): void {
+    this.generatorOn = Boolean(state.generatorOn);
+    this.relayOnline = Boolean(state.relayOnline);
+    this.supplyOpen = Boolean(state.supplyOpen);
+    if (this.supplyLid) this.supplyLid.rotation.x = this.supplyOpen ? -1.05 : 0;
+
+    for (const [id, saved] of Object.entries(state.props)) {
+      const prop = this.props.get(id);
+      if (!prop) continue;
+      if (saved.destroyed) {
+        prop.hp = 0;
+        if (!prop.destroyed) this.destroyPropNode(prop);
+      } else if (prop.destroyed) {
+        prop.destroyed = false;
+        prop.hp = Math.max(1, saved.hp);
+        this.restorePropNode(prop);
+      } else {
+        prop.hp = Math.max(1, Math.min(prop.maxHp, saved.hp));
+      }
+    }
+  }
+
+  private destroyPropNode(prop: WorldProp): void {
+    prop.destroyed = true;
+    const handle = prop.colliderHandle;
+    prop.colliderHandle = null;
+    if (handle !== null) this.physics.removeCollider(handle);
+    this.group.remove(prop.mesh);
+  }
+
+  private restorePropNode(prop: WorldProp): void {
+    this.group.add(prop.mesh);
+    if (prop.colliderSpec.type === 'box') {
+      prop.colliderHandle = this.physics.createStaticBox(prop.position, prop.colliderSpec.halfExtents, {
+        rotationY: prop.colliderSpec.rotationY,
+        surface: prop.surface,
+        kind: 'prop',
+        propId: prop.id,
+      });
+    } else {
+      prop.colliderHandle = this.physics.createStaticCylinder(prop.position, prop.colliderSpec.radius, prop.colliderSpec.halfHeight, {
+        surface: prop.surface,
+        kind: 'prop',
+        propId: prop.id,
+      });
+    }
+  }
+
   /** Future ballistics hook: removes a destructible prop and its collider at zero HP. */
   damageProp(id: string, amount: number): boolean {
     const prop = this.props.get(id);
@@ -2037,17 +2109,14 @@ export class Environment {
     prop.hp -= Math.max(0, amount);
     if (prop.hp > 0) return false;
 
-    prop.destroyed = true;
-    const handle = prop.colliderHandle;
-    prop.colliderHandle = null;
-    if (handle !== null) this.physics.removeCollider(handle);
-    this.group.remove(prop.mesh);
+    this.destroyPropNode(prop);
     return true;
   }
 
   reset(): void {
     this.generatorOn = false;
     this.relayOnline = false;
+    this.supplyOpen = false;
     if (this.supplyLid) this.supplyLid.rotation.x = 0;
     this.marker.visible = false;
     this.waypoint.visible = false;
@@ -2057,21 +2126,7 @@ export class Environment {
       prop.hp = prop.maxHp;
       if (!prop.destroyed) continue;
       prop.destroyed = false;
-      this.group.add(prop.mesh);
-      if (prop.colliderSpec.type === 'box') {
-        prop.colliderHandle = this.physics.createStaticBox(prop.position, prop.colliderSpec.halfExtents, {
-          rotationY: prop.colliderSpec.rotationY,
-          surface: prop.surface,
-          kind: 'prop',
-          propId: prop.id,
-        });
-      } else {
-        prop.colliderHandle = this.physics.createStaticCylinder(prop.position, prop.colliderSpec.radius, prop.colliderSpec.halfHeight, {
-          surface: prop.surface,
-          kind: 'prop',
-          propId: prop.id,
-        });
-      }
+      this.restorePropNode(prop);
     }
 
     for (const item of this.interactables) {

@@ -30,7 +30,7 @@ export interface HitTarget {
   height: number;
 }
 
-export type ImpactKind = 'world' | 'character' | 'prop' | 'explosion';
+export type ImpactKind = 'world' | 'character' | 'prop' | 'explosion' | 'near_miss';
 
 export interface ImpactEvent {
   kind: ImpactKind;
@@ -47,6 +47,8 @@ export interface ImpactEvent {
   /** Area damage radius for 'explosion' events (and barrel hits that explode). */
   explosionRadius?: number;
   explosionDamage?: number;
+  /** M2: caliber of the round that passed near a target ('near_miss' events). */
+  caliber?: string;
 }
 
 export interface ShotSpec {
@@ -99,6 +101,19 @@ const SURFACES: Record<SurfaceKind, SurfaceRule> = {
 const GRAVITY = 9.81;
 const PROBE_LENGTH = 2.4;
 const MIN_PENETRATION_SPEED = 140;
+/** Rounds closer than this to a soldier count as a suppressing near miss. */
+const NEAR_MISS_RADIUS = 3.0;
+
+/** Shortest distance from point P to segment A-B. */
+export function pointSegmentDistance(px: number, py: number, pz: number, ax: number, ay: number, az: number, bx: number, by: number, bz: number): number {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const abz = bz - az;
+  const len2 = abx * abx + aby * aby + abz * abz;
+  let t = len2 > 1e-9 ? ((px - ax) * abx + (py - ay) * aby + (pz - az) * abz) / len2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (ax + abx * t), py - (ay + aby * t), pz - (az + abz * t));
+}
 
 interface Projectile {
   id: number;
@@ -117,6 +132,9 @@ interface Projectile {
   explosion: { radius: number; damage: number } | null;
   start: THREE.Vector3;
   falloff: { start: number; end: number; min: number } | null;
+  /** M2: caliber label for suppression and the list of targets already near-missed. */
+  caliber: string;
+  nearMissed: Set<string>;
 }
 
 interface TracerFx {
@@ -295,6 +313,8 @@ export class BallisticsSystem {
       trail,
       trailPositions,
       color: shot.explosion ? 0xffb066 : color,
+      caliber: shot.spec.caliber,
+      nearMissed: new Set<string>(),
       explosion: shot.explosion ?? null,
       start: new THREE.Vector3(shot.origin.x, shot.origin.y, shot.origin.z),
       falloff:
@@ -419,6 +439,30 @@ export class BallisticsSystem {
           charTarget = target;
           charHead = sphere.head;
           charPoint = { x: sx + segX * t, y: sy + segY * t, z: sz + segZ * t };
+        }
+      }
+
+      // --- near misses (M2 suppression): opposing targets close to the bullet path ---
+      for (const target of p.targets) {
+        if (target.team === p.ownerTeam) continue;
+        if (charTarget && charTarget.id === target.id) continue;
+        if (p.nearMissed.has(target.id)) continue;
+        const cx = target.feet.x;
+        const cy = target.feet.y + 1.0;
+        const cz = target.feet.z;
+        const dist = pointSegmentDistance(cx, cy, cz, sx, sy, sz, nx, ny, nz);
+        if (dist <= NEAR_MISS_RADIUS) {
+          p.nearMissed.add(target.id);
+          onImpact({
+            kind: 'near_miss',
+            position: { x: cx, y: cy, z: cz },
+            direction: { x: p.velocity.x, y: p.velocity.y, z: p.velocity.z },
+            surface: null,
+            damage: 0,
+            targetId: target.id,
+            team: target.team,
+            caliber: p.caliber,
+          });
         }
       }
 

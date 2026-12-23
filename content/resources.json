@@ -1,0 +1,9 @@
+{
+  "resources": [
+    { "id": "fuel", "name": "Fuel", "unit": "L", "lossRate": 0.6 },
+    { "id": "ammo", "name": "Ammo", "unit": "crates", "lossRate": 0.35 },
+    { "id": "meds", "name": "Medical", "unit": "kits", "lossRate": 0.2 },
+    { "id": "parts", "name": "Parts", "unit": "crates", "lossRate": 0.25 },
+    { "id": "replacements", "name": "Replacements", "unit": "soldiers", "lossRate": 0.0 }
+  ]
+}

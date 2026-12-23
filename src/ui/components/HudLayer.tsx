@@ -41,6 +41,9 @@ export function HudLayer() {
   return (
     <div className="hud-root">
       <div className={cn('damage-vignette', low && 'is-low')} />
+      {(snap.suppression ?? 0) > 0.05 && (
+        <div className="suppress-vignette" style={{ opacity: Math.min(1, (snap.suppression ?? 0) * 0.9) }} aria-hidden="true" />
+      )}
       {hud.damageKey > 0 && <div key={hud.damageKey} className="damage-flash" />}
       {scopeT > 0.01 && <ScopeOverlay t={scopeT} />}
 
@@ -95,6 +98,33 @@ export function HudLayer() {
               </b>
             </span>
           </div>
+          <div className="vitals-foot m2-vitals">
+            <span>
+              <span className="vf-text">
+                {(snap.bleedRate ?? 0) > 0
+                  ? `BLEEDING ${(snap.bleedRate ?? 0).toFixed(1)}/MIN ${snap.bleedLabel ?? ''}`
+                  : snap.bleedLabel
+                    ? `WOUNDED ${snap.bleedLabel}`
+                    : 'NO WOUNDS'}
+              </span>
+            </span>
+            <span>
+              <span className="vf-text">{snap.comms === 'out_of_contact' ? 'NO CONTACT' : 'RADIO OK'}</span>
+            </span>
+            <span>
+              <span className="vf-text">LOAD</span>
+              <b>{Math.round(snap.loadKg ?? 0)} KG</b>
+            </span>
+          </div>
+          {(snap.treatment ?? 0) > 0 && (
+            <div className="vital-bar">
+              <span className="vital-tag">
+                <span className="vf-text">TREAT</span>
+              </span>
+              <Progress value={(snap.treatment ?? 0) * 100} className="vital-progress stamina" />
+              <b className="vital-num">{Math.round((snap.treatment ?? 0) * 100)}%</b>
+            </div>
+          )}
         </section>
 
         <div className="hud-bottom-right">

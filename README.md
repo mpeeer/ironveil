@@ -1,8 +1,12 @@
-# IRONVEIL — Tactical Milsim (UI and Weapon Rework Build 0.7)
+# IRONVEIL — Tactical Milsim (UI and Weapon Rework Build 0.7 + Campaign Layer M0–M5)
 
 A lightweight, single-player 3D tactical military sandbox for the browser, inspired by Arma 3 and built with a stylized faceted low-poly look. Terrain, structures, cover, vehicles, aircraft and sound are generated in code; weapons, trees, rocks, ground cover and field props come from CC0 low-poly asset packs (see **Assets and credits**).
 
 This build is a **UI and weapon rework**: all screens, overlays and the in-play HUD now run in **React 19 + Tailwind CSS v4 + shadcn/ui** with a dusk-tactical style, and the **weapon system** has new procedural first-person models, distinct handling per weapon, staged reloads, ejected casings, muzzle smoke and new per-weapon audio. The tactical rework underneath stays: CC0 flora and props for a dusk valley, and **fireteam AI** that fights with **bounding overwatch, flanking bounds and base-of-fire suppression**. The combined-arms roster is unchanged: close air support (Viper 1), five weapon classes and grenades, first/third-person cameras, drivable vehicles (including a tank and helicopter), a day/night cycle with weather, and five operations.
+
+This build also carries the **open-world campaign layer (M0–M5)** from `docs/`: three logical sectors with streaming tiers, local save and continue (version 5 schema with migration from v1–v4, about 10 KB per save), the supply chain with live route convoys, tactical combat rules (wounds and triage, suppression, stamina and load, radio comms, squad orders assault / suppress / flank / treat), the campaign director, intel, loyalty and the contract board (`J`), the FOB survey / build / upkeep / raid loop at FOB Site A, the field journal (`L`), the radio feed, the consequence banner, the hardened convoy reroute after an ambush, and Live vs Abstract battle calibration (`battleK` 68.56 in `content/campaign.json`).
+
+Campaign controls and notes: `J` opens the contract board and digits `1`–`4` accept an offer. `L` opens the field journal. Hold `E` at FOB Site A (grid D3) to survey, build modules and repair. On the tactical map, supply nodes show from intel 20, enemy garrison from intel 40, stock from intel 60 and hostile convoys from intel 40. The pause menu has **SAVE GAME**, and the main menu shows **CONTINUE** when a save exists. Debug helpers: `__IRONVEIL__.simulateBattle(attacker?, defender?, options?)` compares Live and Abstract battle casualties, and `__IRONVEIL__.perf` / `perfReset()` show frame timers; `debugState()` returns the full campaign state.
 
 ## Run it
 
@@ -89,11 +93,13 @@ Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operati
 | `V` | First-person / third-person camera |
 | `E` (hold) | Interact with station hardware / supply cache |
 | `F` | Enter or exit the nearest vehicle |
-| `Q` | Squad orders on foot (then `1`–`4`); switch seat in a vehicle |
+| `Q` | Squad orders on foot (then `1`–`9`: follow, hold, move, engage, assault, suppress, flank left, flank right, treat); switch seat in a vehicle |
 | `H` | Use a medkit |
 | `Tab` / `M` | Tactical map (local zoom / overview); `-` `+` or wheel zoom |
 | `T` | Air support: on the map, strafe the cursor position; outside the map, re-task the waypoint |
 | `I` | Inventory |
+| `J` | Contract board: `1`–`4` accept an offer (`J` closes) |
+| `L` | Field journal: events, sector summary, standing (`L` closes) |
 | `Esc` | Pause, settings, main menu |
 
 ## Assets and credits

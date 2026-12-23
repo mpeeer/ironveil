@@ -1,4 +1,4 @@
-import { ChevronRight, Gamepad2, ListChecks, Settings } from 'lucide-react';
+import { ChevronRight, Gamepad2, ListChecks, RotateCcw, Settings } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
 import { Separator } from '@/components/ui/separator';
@@ -29,6 +29,12 @@ export function StartScreen() {
           </p>
 
           <div className="start-actions">
+            {ui.saveAvailable && (
+              <Button size="lg" variant="outline" className="menu-btn menu-btn-ghost" onClick={() => uiActions.continueRun()}>
+                <RotateCcw data-icon="inline-start" />
+                <span>{ui.continueLabel}</span>
+              </Button>
+            )}
             <Button size="lg" className="menu-btn menu-btn-primary" onClick={() => uiActions.deploy()}>
               <span className="btn-tag">01</span>
               <span>{briefing?.deployLabel ?? 'DEPLOY // VALLEY RELAY'}</span>

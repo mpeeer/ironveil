@@ -26,7 +26,7 @@ const KEY_STRIP: Array<{ keys: string[]; label: string }> = [
 ];
 
 export function PauseScreen() {
-  const { pauseReason } = useUiState();
+  const { pauseReason, saveStatus } = useUiState();
   const copy =
     pauseReason === 'lock'
       ? 'Mouse released. Resume to take control again.'
@@ -48,6 +48,9 @@ export function PauseScreen() {
             <Play data-icon="inline-start" />
             RESUME OPERATION
           </Button>
+          <Button variant="outline" className="menu-btn menu-btn-ghost" onClick={() => uiActions.saveGame()}>
+            SAVE GAME
+          </Button>
           <Button variant="outline" className="menu-btn menu-btn-ghost" onClick={() => uiActions.restart()}>
             <RotateCcw data-icon="inline-start" />
             RESTART
@@ -60,6 +63,7 @@ export function PauseScreen() {
             MAIN MENU
           </Button>
         </div>
+        {saveStatus && <p className="modal-copy save-status">{saveStatus}</p>}
         <div className="keystrip">
           {KEY_STRIP.map((item) => (
             <span key={item.label}>

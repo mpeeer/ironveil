@@ -8,6 +8,7 @@ import type {
   PlayerSettings,
 } from '../types';
 import type { SquadMemberState, SquadOrder } from '../ai/SquadAI';
+import type { FlankSide } from '../combat/SquadCommands';
 import type { MapState } from './mapRenderer';
 import type { InventoryState } from './Inventory';
 
@@ -82,6 +83,9 @@ export interface UiState {
   commandOrder: SquadOrder | null;
   mapOpen: boolean;
   mapState: MapState | null;
+  saveAvailable: boolean;
+  continueLabel: string;
+  saveStatus: string;
 }
 
 function createStore<T>(initial: T) {
@@ -132,6 +136,9 @@ export const uiStore = createStore<UiState>({
   commandOrder: null,
   mapOpen: false,
   mapState: null,
+  saveAvailable: false,
+  continueLabel: 'CONTINUE OPERATION',
+  saveStatus: '',
 });
 
 export function useHudState(): HudState {
@@ -150,7 +157,9 @@ export interface UiHandlers {
   onMainMenu: () => void;
   onSelectOperation: (id: string) => void;
   onSettingsChange: (settings: PlayerSettings) => void;
-  onSquadOrder: (order: SquadOrder) => void;
+  onSquadOrder: (order: SquadOrder, option?: { side?: FlankSide }) => void;
+  onContinue: () => void;
+  onSave: () => void;
 }
 
 export const uiHandlers: UiHandlers = {
@@ -161,6 +170,8 @@ export const uiHandlers: UiHandlers = {
   onSelectOperation: () => {},
   onSettingsChange: () => {},
   onSquadOrder: () => {},
+  onContinue: () => {},
+  onSave: () => {},
 };
 
 let toastId = 0;
@@ -208,6 +219,12 @@ export const uiActions = {
   },
   resume(): void {
     uiHandlers.onResume();
+  },
+  continueRun(): void {
+    uiHandlers.onContinue();
+  },
+  saveGame(): void {
+    uiHandlers.onSave();
   },
   restart(): void {
     uiHandlers.onRestart();

@@ -33,6 +33,28 @@ export interface MapVehicle {
   enemy: boolean;
 }
 
+export interface MapConvoy {
+  x: number;
+  z: number;
+  yaw: number;
+  label: string;
+  cargo: string;
+  owner: 'halcyon' | 'cinder' | 'other';
+  live: boolean;
+}
+
+export interface MapNode {
+  x: number;
+  z: number;
+  name: string;
+  kind: string;
+  owner: 'halcyon' | 'cinder' | 'other';
+  /** Empty when intel is below the stock-reveal band. */
+  stock: string;
+  /** M3: enemy garrison count, shown at intel 40+; empty below that band. */
+  garrison?: string;
+}
+
 export interface MapState {
   playerX: number;
   playerZ: number;
@@ -48,6 +70,12 @@ export interface MapState {
   /** 1 = full map, up to 3 = zoomed in on the player. */
   zoom: number;
   airSupport: AirSupportStatus;
+  /** M1/M3: supply nodes revealed under intel limits. */
+  nodes?: MapNode[];
+  /** M1/M3: convoys revealed under intel limits. */
+  convoys?: MapConvoy[];
+  /** M3/M5: latest journal entries (oldest first) shown as a signal log. */
+  journal?: string[];
 }
 
 // Map bounds match the playable valley. North (-Z) is up.
@@ -540,6 +568,58 @@ export class MapRenderer {
       ctx.font = font(11, 600, 'mono');
       ctx.textAlign = 'center';
       ctx.fillText(m.name.replace('BRAVO-', 'B'), x, y + 18 * k);
+    }
+
+    // Supply nodes (revealed under intel limits).
+    for (const n of state.nodes ?? []) {
+      const x = this.mapX(n.x);
+      const y = this.mapY(n.z);
+      const color = n.owner === 'halcyon' ? COLORS.friend : n.owner === 'cinder' ? COLORS.hostile : '#c9c2a8';
+      ctx.save();
+      ctx.fillStyle = 'rgba(10, 14, 14, 0.5)';
+      ctx.fillRect(x - 6 * k, y - 6 * k, 12 * k, 12 * k);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2 * k;
+      ctx.strokeRect(x - 6 * k, y - 6 * k, 12 * k, 12 * k);
+      ctx.restore();
+      ctx.fillStyle = color;
+      ctx.font = font(11, 600, 'display');
+      ctx.textAlign = 'center';
+      ctx.fillText(n.name.toUpperCase(), x, y - 14 * k);
+      if (n.stock) {
+        ctx.fillStyle = 'rgba(236, 229, 212, 0.72)';
+        ctx.font = font(9.5, 500, 'mono');
+        ctx.fillText(n.stock, x, y + 17 * k);
+      }
+      if (n.garrison) {
+        ctx.fillStyle = 'rgba(255, 138, 92, 0.85)';
+        ctx.font = font(9.5, 500, 'mono');
+        ctx.fillText(n.garrison, x, y + (n.stock ? 28 : 17) * k);
+      }
+    }
+
+    // Convoys (revealed under intel limits).
+    for (const c of state.convoys ?? []) {
+      const x = this.mapX(c.x);
+      const y = this.mapY(c.z);
+      const color = c.owner === 'halcyon' ? COLORS.friend : c.owner === 'cinder' ? COLORS.hostile : COLORS.vehicle;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = color;
+      const cs = 6.5 * k;
+      ctx.fillRect(-cs, -cs, cs * 2, cs * 2);
+      ctx.strokeStyle = 'rgba(7, 11, 12, 0.9)';
+      ctx.lineWidth = 2 * k;
+      ctx.strokeRect(-cs, -cs, cs * 2, cs * 2);
+      ctx.restore();
+      ctx.fillStyle = color;
+      ctx.font = font(11, 600, 'display');
+      ctx.textAlign = 'center';
+      ctx.fillText(`CONVOY · ${c.label.toUpperCase()}`, x, y - 16 * k);
+      ctx.fillStyle = 'rgba(236, 229, 212, 0.75)';
+      ctx.font = font(9.5, 500, 'mono');
+      ctx.fillText(`${c.cargo}${c.live ? ' · LIVE' : ''}`, x, y + 18 * k);
     }
 
     // Player arrow.

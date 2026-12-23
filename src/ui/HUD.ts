@@ -24,6 +24,15 @@ export class HUD {
   onMainMenu: () => void = () => {};
   onSelectOperation: (id: string) => void = () => {};
   onSettingsChange: (settings: PlayerSettings) => void = () => {};
+  onContinue: () => void = () => {};
+  onSave: () => void = () => {};
+
+  private readonly radioFeed: HTMLElement;
+  private readonly consequenceNode: HTMLElement;
+  private readonly radioItems: Array<{ id: number; sender: string; text: string; tone: string; timer: number }> = [];
+  private radioSeq = 0;
+  private readonly consequenceQueue: Array<{ text: string; tone: string }> = [];
+  private consequenceTimer: number | undefined;
 
   constructor(_root: HTMLElement) {
     mountUi();
@@ -33,6 +42,36 @@ export class HUD {
     uiHandlers.onMainMenu = () => this.onMainMenu();
     uiHandlers.onSelectOperation = (id) => this.onSelectOperation(id);
     uiHandlers.onSettingsChange = (next) => this.onSettingsChange(next);
+    uiHandlers.onContinue = () => this.onContinue();
+    uiHandlers.onSave = () => this.onSave();
+
+    // M5: radio feed and consequence banner live outside the React root so they
+    // never fight the React tree for children.
+    const radio = document.createElement('div');
+    radio.id = 'hud-radio';
+    radio.className = 'hud-radio';
+    radio.setAttribute('aria-live', 'polite');
+    const consequence = document.createElement('div');
+    consequence.id = 'hud-consequence';
+    consequence.className = 'hud-consequence';
+    consequence.setAttribute('role', 'status');
+    consequence.dataset.tone = 'info';
+    document.body.append(radio, consequence);
+    this.radioFeed = radio;
+    this.consequenceNode = consequence;
+  }
+
+  /** Shows or hides the Continue button on the start screen. */
+  setSaveAvailable(available: boolean, label = 'CONTINUE OPERATION'): void {
+    const cur = uiStore.get();
+    if (cur.saveAvailable === available && cur.continueLabel === label) return;
+    uiStore.set((prev) => ({ ...prev, saveAvailable: available, continueLabel: label }));
+  }
+
+  /** One-line save status in the pause menu (empty hides it). */
+  setSaveStatus(text: string): void {
+    if (uiStore.get().saveStatus === text) return;
+    uiStore.set((prev) => ({ ...prev, saveStatus: text }));
   }
 
   setOperations(operations: OperationCard[]): void {
@@ -144,6 +183,74 @@ export class HUD {
   setPerf(fps: number, triangles: number, calls: number): void {
     if (!hudStore.get().showPerf) return;
     hudStore.set((prev) => ({ ...prev, perf: { fps, tris: triangles, calls } }));
+  }
+
+  /** Adds a radio transmission to the on-screen feed (last 4, each for 9 s). */
+  radio(sender: string, text: string, tone: 'info' | 'success' | 'warn' = 'info'): void {
+    const id = ++this.radioSeq;
+    const item = { id, sender, text, tone, timer: 0 };
+    this.radioItems.push(item);
+    while (this.radioItems.length > 4) {
+      const dropped = this.radioItems.shift();
+      if (dropped) window.clearTimeout(dropped.timer);
+    }
+    item.timer = window.setTimeout(() => {
+      const index = this.radioItems.findIndex((entry) => entry.id === id);
+      if (index >= 0) this.radioItems.splice(index, 1);
+      this.renderRadio();
+    }, 9000);
+    this.renderRadio();
+  }
+
+  private renderRadio(): void {
+    this.radioFeed.innerHTML = this.radioItems
+      .map(
+        (item) => `
+        <div class="hud-radio-item" data-tone="${item.tone}">
+          <span class="hud-radio-sender">${item.sender}</span>
+          <span class="hud-radio-text">${item.text}</span>
+        </div>`,
+      )
+      .join('');
+  }
+
+  /** Shows a short consequence banner; messages queue and each shows for 3.4 s. */
+  consequence(text: string, tone: 'info' | 'success' | 'warn' = 'info'): void {
+    this.consequenceQueue.push({ text, tone });
+    if (this.consequenceQueue.length > 4) this.consequenceQueue.shift();
+    if (this.consequenceTimer === undefined) this.showNextConsequence();
+  }
+
+  private showNextConsequence(): void {
+    const next = this.consequenceQueue.shift();
+    if (!next) {
+      this.consequenceTimer = undefined;
+      return;
+    }
+    const node = this.consequenceNode;
+    node.textContent = next.text;
+    node.dataset.tone = next.tone;
+    node.classList.remove('show');
+    void node.offsetWidth;
+    node.classList.add('show');
+    this.consequenceTimer = window.setTimeout(() => {
+      node.classList.remove('show');
+      this.consequenceTimer = undefined;
+      if (this.consequenceQueue.length > 0) this.showNextConsequence();
+    }, 3400);
+  }
+
+  /** Clears the radio feed and consequence banner (new run / load). */
+  clearFeeds(): void {
+    for (const item of this.radioItems) window.clearTimeout(item.timer);
+    this.radioItems.length = 0;
+    this.consequenceQueue.length = 0;
+    if (this.consequenceTimer !== undefined) {
+      window.clearTimeout(this.consequenceTimer);
+      this.consequenceTimer = undefined;
+    }
+    this.consequenceNode.classList.remove('show');
+    this.renderRadio();
   }
 
   toast(message: string, tone: 'info' | 'success' | 'warn' = 'info'): void {
