@@ -207,6 +207,10 @@ export const WEAPON_SPECS: readonly WeaponSpec[] = Object.freeze([
   },
 ]);
 
+/** Share of each recoil kick that settles back toward the point of aim, and its decay rate (1/s). */
+export const RECOIL_RECOVERY = 0.65;
+export const RECOIL_RECOVERY_RATE = 9;
+
 /** Short slot labels such as '1 MK18', derived from the weapon order. */
 export const WEAPON_SLOT_LABELS: readonly string[] = Object.freeze(
   WEAPON_SPECS.map((spec, index) => `${index + 1} ${spec.shortName}`),
@@ -291,17 +295,17 @@ export interface WeaponSaveState {
 export interface ViewProfile {
   hip: [number, number, number];
   hipRot: [number, number, number];
-  /** Camera-space z of the gun origin when aiming through the sights. */
+  /** Camera-space z of the gun origin when aiming; puts the eye just behind the sight, not the stock. */
   adsZ: number;
   reloadAmp: number;
 }
 
 export const VIEW_PROFILES: Record<WeaponSkin, ViewProfile> = {
-  rifle: { hip: [0.135, -0.145, -0.36], hipRot: [0.015, 0.09, -0.03], adsZ: -0.265, reloadAmp: 1 },
-  smg: { hip: [0.125, -0.135, -0.32], hipRot: [0.015, 0.09, -0.03], adsZ: -0.26, reloadAmp: 1 },
-  lmg: { hip: [0.16, -0.175, -0.4], hipRot: [0.02, 0.085, -0.04], adsZ: -0.3, reloadAmp: 0.7 },
-  sniper: { hip: [0.14, -0.155, -0.36], hipRot: [0.015, 0.075, -0.03], adsZ: -0.32, reloadAmp: 0.6 },
-  pistol: { hip: [0.1, -0.1, -0.34], hipRot: [0.02, 0.06, -0.02], adsZ: -0.36, reloadAmp: 0.9 },
+  rifle: { hip: [0.135, -0.145, -0.36], hipRot: [0.015, 0.09, -0.03], adsZ: -0.1, reloadAmp: 1 },
+  smg: { hip: [0.125, -0.135, -0.32], hipRot: [0.015, 0.09, -0.03], adsZ: -0.12, reloadAmp: 1 },
+  lmg: { hip: [0.16, -0.175, -0.4], hipRot: [0.02, 0.085, -0.04], adsZ: -0.14, reloadAmp: 0.7 },
+  sniper: { hip: [0.14, -0.155, -0.36], hipRot: [0.015, 0.075, -0.03], adsZ: -0.24, reloadAmp: 0.6 },
+  pistol: { hip: [0.115, -0.11, -0.3], hipRot: [0.02, 0.06, -0.02], adsZ: -0.36, reloadAmp: 0.9 },
 };
 
 export const SKINS: readonly WeaponSkin[] = ['rifle', 'smg', 'lmg', 'sniper', 'pistol'];

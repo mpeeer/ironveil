@@ -5,6 +5,7 @@ import {
   SKINS,
   WEAPON_SPECS,
   weaponFireModeLabel,
+  type FireMode,
   type InventoryWeaponView,
   type WeaponIntent,
   type WeaponRuntime,
@@ -68,6 +69,8 @@ export class WeaponSystem {
   private idleT = 0;
   private spreadModifier = 1;
   private reloadModifier = 1;
+  private viewAspect = 16 / 9;
+  private scopedHidden = false;
 
   constructor(specs: WeaponSpec[] = [...WEAPON_SPECS]) {
     this.runtime = specs.map((spec) => ({
@@ -180,16 +183,8 @@ export class WeaponSystem {
       return false;
     }
     this.equippedIndex = slot;
-    this.reloadTimer = -1;
-    this.reloadCueMask = 0;
-    this.burstLeft = 0;
-    this.pressBuffer = 0;
-    this.bloom = 0;
+    this.clearTransients();
     this.shotsFired = 0;
-    this.adsBlend = 0;
-    this.sprintT = 0;
-    this.recoilVis = 0;
-    this.flashTimer = 0;
     this.raiseTotal = this.equipped.equipTime ?? 0.3;
     this.raiseTimer = this.raiseTotal;
     this.fireTimer = 0.06;
@@ -200,6 +195,11 @@ export class WeaponSystem {
 
   setViewModelVisible(visible: boolean): void {
     this.viewModel.visible = visible;
+  }
+
+  /** Matches the view model to the camera aspect: narrow windows get a smaller, centred gun. */
+  setViewportAspect(aspect: number): void {
+    if (Number.isFinite(aspect) && aspect > 0.2) this.viewAspect = aspect;
   }
 
   muzzlePosition(): { x: number; y: number; z: number } {
@@ -237,15 +237,29 @@ export class WeaponSystem {
     }
     const slot = Number.isFinite(state.equippedSlot) ? Math.floor(state.equippedSlot) : 0;
     this.equippedIndex = Math.min(this.runtime.length - 1, Math.max(0, slot));
-    this.reloadTimer = -1;
+    this.clearTransients();
     this.reloadTotal = 0;
+    this.raiseTimer = 0;
+    this.fireTimer = 0;
+    this.spreadDeg = this.equipped.spreadHip;
+    this.syncModelVisibility();
+  }
+
+  /** Clears per-shot and reload transients shared by reset, weapon switch and save restore. */
+  private clearTransients(): void {
+    this.reloadTimer = -1;
     this.reloadCueMask = 0;
     this.burstLeft = 0;
     this.pressBuffer = 0;
     this.bloom = 0;
     this.adsBlend = 0;
-    this.spreadDeg = this.equipped.spreadHip;
-    this.syncModelVisibility();
+    this.sprintT = 0;
+    this.recoilVis = 0;
+    this.boltKick = 0;
+    this.swayX = 0;
+    this.swayY = 0;
+    this.landOffset = 0;
+    this.flashTimer = 0;
   }
 
   reset(): void {
@@ -255,28 +269,21 @@ export class WeaponSystem {
       rt.fireModeIndex = 0;
     }
     this.equippedIndex = 0;
+    this.clearTransients();
     this.fireTimer = 0;
     this.raiseTimer = 0;
     this.raiseTotal = 0.3;
-    this.reloadTimer = -1;
-    this.reloadCueMask = 0;
-    this.burstLeft = 0;
-    this.pressBuffer = 0;
-    this.bloom = 0;
     this.shotsFired = 0;
     this.sinceShot = 1;
-    this.recoilVis = 0;
-    this.boltKick = 0;
-    this.adsBlend = 0;
-    this.sprintT = 0;
-    this.swayX = 0;
-    this.swayY = 0;
     this.bobAmount = 0;
-    this.landOffset = 0;
-    this.flashTimer = 0;
     this.airTime = 0;
     this.wasGrounded = true;
     this.spreadDeg = this.equipped.spreadHip;
+    this.spreadModifier = 1;
+    this.reloadModifier = 1;
+    this.idleT = 0;
+    this.bobTime = 0;
+    this.recoilSide = 1;
     for (const skin of SKINS) {
       const built = this.models[skin];
       built.flashTimer = 0;
@@ -313,10 +320,9 @@ export class WeaponSystem {
       cues: [],
     };
 
-    const rt = this.runtime[this.equippedIndex];
-    const spec = rt.spec;
-
-    this.fireTimer = Math.max(0, this.fireTimer - step);
+    // The cooldown can go negative: the round fires on the frame the timer crosses
+    // zero and the leftover carries to the next round, so the cadence matches RPM.
+    this.fireTimer -= step;
     this.raiseTimer = Math.max(0, this.raiseTimer - step);
     this.flashTimer = Math.max(0, this.flashTimer - step);
     this.sinceShot += step;
@@ -327,7 +333,7 @@ export class WeaponSystem {
     this.landOffset *= Math.exp(-9 * step);
     this.idleT += step;
 
-    // --- Weapon switch
+    // --- Weapon switch (before the active weapon is read, so the new gun owns this frame)
     if (
       intent.switchTo !== null &&
       intent.switchTo >= 0 &&
@@ -336,6 +342,9 @@ export class WeaponSystem {
     ) {
       if (this.equipSlot(intent.switchTo)) result.switched = true;
     }
+
+    const rt = this.runtime[this.equippedIndex];
+    const spec = rt.spec;
 
     // --- Reload timeline and cues
     if (this.reloadTimer >= 0) {
@@ -381,60 +390,27 @@ export class WeaponSystem {
     // --- Reload request
     if (intent.reloadPressed && this.startReload(rt)) result.reloadStarted = true;
 
-    // --- Trigger
+    // --- Trigger buffer and the cone of fire used by any round this frame
     if (intent.triggerPressed) this.pressBuffer = 0.18;
     else this.pressBuffer = Math.max(0, this.pressBuffer - step);
-    const ready =
-      this.fireTimer <= 0 && this.raiseTimer <= 0 && this.reloadTimer < 0 && this.sprintT < 0.45;
-    const fireRound = (): void => {
-      this.shotsFired = Math.min(this.shotsFired, 24);
-      this.fireOne(rt, spec, intent, result);
-    };
-    const emptyClick = (): void => {
-      if (this.fireTimer <= 0) {
-        result.dryFire = true;
-        this.fireTimer = 0.22;
-      }
-      if (this.startReload(rt)) result.reloadStarted = true;
-    };
+    const triggerBusy =
+      mode === 'burst'
+        ? this.burstLeft > 0 || this.pressBuffer > 0
+        : mode === 'auto'
+          ? intent.triggerHeld || this.pressBuffer > 0
+          : this.pressBuffer > 0;
+    const actionReady = this.raiseTimer <= 0 && this.reloadTimer < 0 && this.sprintT < 0.45;
+    // An idle, reloading, raising or sprinting weapon keeps no cooldown debt, so a
+    // new trigger pull fires at once and a reload can never bank a burst of rounds.
+    if ((!triggerBusy || !actionReady) && this.fireTimer < 0) this.fireTimer = 0;
 
-    if (mode === 'burst') {
-      if (this.burstLeft > 0) {
-        if (this.reloadTimer >= 0 || this.raiseTimer > 0 || intent.sprinting || rt.ammoInMag <= 0) {
-          this.burstLeft = 0;
-        } else if (this.fireTimer <= 0) {
-          this.burstLeft -= 1;
-          fireRound();
-        }
-      } else if (this.pressBuffer > 0 && ready) {
-        this.pressBuffer = 0;
-        if (rt.ammoInMag > 0) {
-          const count = Math.min(spec.burstCount ?? 3, rt.ammoInMag);
-          this.burstLeft = Math.max(0, count - 1);
-          fireRound();
-        } else {
-          emptyClick();
-        }
-      }
-    } else if (mode === 'auto') {
-      if (intent.triggerHeld && ready) {
-        if (rt.ammoInMag > 0) fireRound();
-        else emptyClick();
-      }
-    } else if (this.pressBuffer > 0 && ready) {
-      this.pressBuffer = 0;
-      if (rt.ammoInMag > 0) fireRound();
-      else emptyClick();
-    }
-
-    // --- Spread model
     const adsEase = smoothstep(this.adsBlend);
-    const baseSpread = lerp(spec.spreadHip, spec.spreadAds, adsEase);
-    const stanceMul = intent.stance === 'prone' ? 0.5 : intent.stance === 'crouch' ? 0.8 : 1;
-    const speedK = clamp((intent.speed ?? (intent.moving ? 3.2 : 0)) / 4.3, 0, 1.4);
-    const moveMul = intent.moving && intent.grounded ? 1 + ((spec.moveSpread ?? 1.3) - 1) * clamp(speedK, 0.25, 1.3) : 1;
-    const airMul = intent.grounded ? 1 : 2.2;
-    this.spreadDeg = (baseSpread * stanceMul * moveMul * airMul + this.bloom * (1 - 0.3 * adsEase)) * this.spreadModifier;
+    this.spreadDeg = this.computeSpread(spec, intent, adsEase);
+    const period = 60 / Math.max(1, spec.roundsPerMinute);
+    this.resolveTrigger(rt, spec, intent, result, mode, period, actionReady && this.fireTimer <= 0, actionReady);
+
+    // Refresh the displayed cone with any bloom added by a round fired this frame.
+    this.spreadDeg = this.computeSpread(spec, intent, adsEase);
 
     // --- Landing weight
     if (!intent.grounded) {
@@ -449,6 +425,86 @@ export class WeaponSystem {
 
     this.updateViewModel(step, intent);
     return result;
+  }
+
+  /** Runs the fire-mode state machine for this frame: burst, automatic or single shot. */
+  private resolveTrigger(
+    rt: WeaponRuntime,
+    spec: WeaponSpec,
+    intent: WeaponIntent,
+    result: WeaponUpdate,
+    mode: FireMode,
+    period: number,
+    ready: boolean,
+    actionReady: boolean,
+  ): void {
+    const fireRound = (): void => {
+      this.shotsFired = Math.min(this.shotsFired, 24);
+      this.fireOne(rt, spec, intent, result, period);
+    };
+    const emptyClick = (): void => {
+      if (this.fireTimer <= 0) {
+        result.dryFire = true;
+        this.fireTimer += 0.22;
+      }
+      if (this.startReload(rt)) result.reloadStarted = true;
+    };
+
+    if (mode === 'burst') {
+      if (this.burstLeft > 0) {
+        if (!actionReady || intent.sprinting || rt.ammoInMag <= 0) {
+          this.burstLeft = 0;
+        } else {
+          // A slow frame can span more than one round of the burst; catch up on the cadence.
+          let guard = 0;
+          while (this.burstLeft > 0 && this.fireTimer <= 0 && guard++ < 8) {
+            this.burstLeft -= 1;
+            fireRound();
+          }
+        }
+      } else if (ready && this.pressBuffer > 0) {
+        this.pressBuffer = 0;
+        if (rt.ammoInMag > 0) {
+          this.burstLeft = Math.max(0, Math.min(spec.burstCount ?? 3, rt.ammoInMag) - 1);
+          fireRound();
+        } else {
+          emptyClick();
+        }
+      }
+      // A held trigger after a burst empties the gun clicks and starts the reload.
+      if (ready && this.burstLeft === 0 && rt.ammoInMag <= 0 && intent.triggerHeld) emptyClick();
+    } else if (mode === 'auto') {
+      if (ready && (intent.triggerHeld || this.pressBuffer > 0)) {
+        let guard = 0;
+        while (this.fireTimer <= 0 && guard++ < 8) {
+          if (rt.ammoInMag > 0) {
+            fireRound();
+            // A click that ends between frames fires one round and stops.
+            if (!intent.triggerHeld) {
+              this.pressBuffer = 0;
+              break;
+            }
+          } else {
+            emptyClick();
+            break;
+          }
+        }
+      }
+    } else if (ready && this.pressBuffer > 0) {
+      this.pressBuffer = 0;
+      if (rt.ammoInMag > 0) fireRound();
+      else emptyClick();
+    }
+  }
+
+  /** Cone of fire in degrees for the current stance, movement, sights and bloom. */
+  private computeSpread(spec: WeaponSpec, intent: WeaponIntent, adsEase: number): number {
+    const baseSpread = lerp(spec.spreadHip, spec.spreadAds, adsEase);
+    const stanceMul = intent.stance === 'prone' ? 0.5 : intent.stance === 'crouch' ? 0.8 : 1;
+    const speedK = clamp((intent.speed ?? (intent.moving ? 3.2 : 0)) / 4.3, 0, 1.4);
+    const moveMul = intent.moving && intent.grounded ? 1 + ((spec.moveSpread ?? 1.3) - 1) * clamp(speedK, 0.25, 1.3) : 1;
+    const airMul = intent.grounded ? 1 : 2.2;
+    return (baseSpread * stanceMul * moveMul * airMul + this.bloom * (1 - 0.3 * adsEase)) * this.spreadModifier;
   }
 
   private startReload(rt: WeaponRuntime): boolean {
@@ -471,10 +527,10 @@ export class WeaponSystem {
     rt.reserve -= take;
   }
 
-  private fireOne(rt: WeaponRuntime, spec: WeaponSpec, intent: WeaponIntent, result: WeaponUpdate): void {
+  private fireOne(rt: WeaponRuntime, spec: WeaponSpec, intent: WeaponIntent, result: WeaponUpdate, period: number): void {
     rt.ammoInMag -= 1;
     this.sinceShot = 0;
-    this.fireTimer = 60 / Math.max(1, spec.roundsPerMinute);
+    this.fireTimer += period;
 
     const adsEase = smoothstep(this.adsBlend);
     const stanceMul = intent.stance === 'prone' ? 0.56 : intent.stance === 'crouch' ? 0.82 : 1;
@@ -507,8 +563,11 @@ export class WeaponSystem {
     this.flashTimer = MUZZLE_FLASH_TIME;
     built.flashScale = 0.85 + Math.random() * 0.5;
     built.flash.rotation.z = Math.random() * Math.PI * 2;
-    this.fx.eject(built);
-    this.fx.smoke(built);
+    // While scoped the rifle model is hidden; keep brass and smoke out of the optic.
+    if (this.scopeT < 0.84) {
+      this.fx.eject(built);
+      this.fx.smoke(built);
+    }
   }
 
   private aimDirection(forward: { x: number; y: number; z: number }, spreadRad: number): { x: number; y: number; z: number } {
@@ -530,9 +589,13 @@ export class WeaponSystem {
   private syncModelVisibility(): void {
     if (this.runtime.length === 0) return;
     const active = this.equipped.skin;
+    const scoped = active === 'sniper' && this.scopeT > 0.84;
+    // Brass and smoke from a hip shot must not hang in the optic when the scope comes up.
+    if (scoped && !this.scopedHidden) this.fx.reset();
+    this.scopedHidden = scoped;
     for (const skin of SKINS) {
       const built = this.models[skin];
-      const show = skin === active && !(skin === 'sniper' && this.scopeT > 0.84);
+      const show = skin === active && !(skin === 'sniper' && scoped);
       built.group.visible = show;
       if (!show) built.flash.visible = false;
     }
@@ -576,10 +639,15 @@ export class WeaponSystem {
     );
 
     // Weapon pose: hip -> ADS -> sprint -> raise -> reload -> recoil.
+    // Narrow windows have a tight horizontal view, so shrink the gun and pull it
+    // toward the centre to keep the whole weapon in frame.
+    const narrow = clamp((1.5 - this.viewAspect) / 0.75, 0, 1);
+    const viewScale = 1 - 0.22 * narrow;
+    built.group.scale.setScalar(viewScale);
     const hip = built.hip;
     const hipRot = built.hipRot;
-    let px = lerp(hip[0], 0, ads);
-    let py = lerp(hip[1], -built.sightY, ads);
+    let px = lerp(hip[0] * (1 - 0.42 * narrow), 0, ads);
+    let py = lerp(hip[1] * (1 - 0.1 * narrow), -built.sightY * viewScale, ads);
     let pz = lerp(hip[2], built.adsZ, ads);
     let rx = lerp(hipRot[0], 0, ads);
     let ry = lerp(hipRot[1], 0, ads);

@@ -34,15 +34,15 @@ const mats = {
   olive: new THREE.MeshStandardMaterial({ color: 0x6d7a59, roughness: 0.8, metalness: 0.04, fog: false }),
   glove: new THREE.MeshStandardMaterial({ color: 0x454b3f, roughness: 0.9, metalness: 0.02, fog: false }),
   gloveDark: new THREE.MeshStandardMaterial({ color: 0x282c27, roughness: 0.93, metalness: 0.02, fog: false }),
-  sleeve: new THREE.MeshStandardMaterial({ color: 0x5f6d4f, roughness: 0.95, metalness: 0.0, fog: false }),
+  sleeve: new THREE.MeshStandardMaterial({ color: 0x4c5740, roughness: 0.95, metalness: 0.0, fog: false }),
   rubber: new THREE.MeshStandardMaterial({ color: 0x1c1e1f, roughness: 0.94, metalness: 0.0, fog: false }),
   brass: new THREE.MeshStandardMaterial({ color: 0xc29a58, roughness: 0.34, metalness: 0.66, fog: false }),
-  glass: new THREE.MeshStandardMaterial({
-    color: 0x2a4e58,
-    roughness: 0.06,
-    metalness: 0.3,
+  // Unlit so the holo lens stays a faint tint and never blows out under a muzzle flash.
+  glass: new THREE.MeshBasicMaterial({
+    color: 0x86b4c4,
     transparent: true,
-    opacity: 0.32,
+    opacity: 0.16,
+    depthWrite: false,
     fog: false,
   }),
   lensFront: new THREE.MeshStandardMaterial({ color: 0x16262f, roughness: 0.08, metalness: 0.6, fog: false }),
@@ -155,9 +155,9 @@ function rightGripHand(parent: THREE.Object3D, gx: number, gy: number, gz: numbe
   // Thumb wraps the left side.
   limb(h, mats.glove, [0.004, 0.014, 0.018], [-0.024, 0.026, -0.028], 0.012, 8);
   // Wrist, cuff and sleeve run back toward the camera's lower right.
-  limb(h, mats.glove, [0.04, -0.074, 0.042], [0.075, -0.115, 0.09], 0.032, 10);
-  rbox(h, mats.gloveDark, 0.07, 0.036, 0.07, 0.074, -0.112, 0.088, { rx: -0.75, r: 0.016 });
-  limb(h, mats.sleeve, [0.08, -0.12, 0.1], [0.25, -0.29, 0.37], 0.042, 10);
+  limb(h, mats.glove, [0.04, -0.074, 0.042], [0.075, -0.115, 0.09], 0.028, 10);
+  rbox(h, mats.gloveDark, 0.062, 0.032, 0.062, 0.074, -0.112, 0.088, { rx: -0.75, r: 0.016 });
+  limb(h, mats.sleeve, [0.08, -0.12, 0.1], [0.24, -0.3, 0.34], 0.033, 10);
 }
 
 /** Left hand supporting a handguard. `x,y,z` is the centre of the handguard at the grip point. */
@@ -171,24 +171,24 @@ function leftForeHand(parent: THREE.Object3D, x: number, y: number, z: number, w
   }
   limb(parent, mats.glove, [x - half * 0.6, y - 0.044, z + 0.014], [x - half - 0.012, y + 0.022, z - 0.018], 0.012, 8);
   // Heel of the hand and forearm drop away to the lower left.
-  limb(parent, mats.glove, [x - half * 0.4, y - 0.058, z + 0.046], [x - 0.085, y - 0.1, z + 0.1], 0.031, 10);
-  rbox(parent, mats.gloveDark, 0.064, 0.036, 0.07, x - 0.086, y - 0.1, z + 0.1, { rx: -0.6, ry: 0.3, r: 0.016 });
-  limb(parent, mats.sleeve, [x - 0.095, y - 0.11, z + 0.115], [x - 0.3, y - 0.24, z + 0.36], 0.041, 10);
+  limb(parent, mats.glove, [x - half * 0.4, y - 0.058, z + 0.046], [x - 0.085, y - 0.1, z + 0.1], 0.027, 10);
+  rbox(parent, mats.gloveDark, 0.058, 0.032, 0.064, x - 0.086, y - 0.1, z + 0.1, { rx: -0.6, ry: 0.3, r: 0.016 });
+  limb(parent, mats.sleeve, [x - 0.095, y - 0.11, z + 0.115], [x - 0.29, y - 0.25, z + 0.34], 0.033, 10);
 }
 
 /** Left hand cupping a pistol grip from the left. */
 function leftPistolHand(parent: THREE.Object3D, gx: number, gy: number, gz: number, tilt = 0.3): void {
   const h = part(parent, gx, gy, gz, tilt, 0, 0);
-  rbox(h, mats.glove, 0.034, 0.084, 0.066, -0.03, -0.036, 0.006, { r: 0.016 });
-  rbox(h, mats.gloveDark, 0.024, 0.028, 0.056, -0.036, -0.004, -0.006, { r: 0.01 });
+  rbox(h, mats.glove, 0.03, 0.078, 0.06, -0.026, -0.036, 0.006, { r: 0.014 });
+  rbox(h, mats.gloveDark, 0.022, 0.026, 0.052, -0.032, -0.004, -0.006, { r: 0.01 });
   for (let i = 0; i < 3; i++) {
-    const y = -0.022 - i * 0.028;
-    limb(h, mats.glove, [-0.02, y, -0.022], [0.034, y - 0.006, -0.03], 0.0115, 8);
+    const y = -0.022 - i * 0.026;
+    limb(h, mats.glove, [-0.018, y, -0.02], [0.024, y - 0.005, -0.028], 0.011, 8);
   }
-  limb(h, mats.glove, [-0.016, 0.024, -0.02], [0.02, 0.03, -0.06], 0.011, 8);
-  limb(h, mats.glove, [-0.04, -0.074, 0.036], [-0.075, -0.11, 0.08], 0.031, 10);
-  rbox(h, mats.gloveDark, 0.068, 0.036, 0.07, -0.074, -0.108, 0.08, { rx: -0.75, r: 0.016 });
-  limb(h, mats.sleeve, [-0.08, -0.115, 0.09], [-0.23, -0.28, 0.35], 0.04, 10);
+  limb(h, mats.glove, [-0.014, 0.022, -0.018], [0.016, 0.028, -0.054], 0.0105, 8);
+  limb(h, mats.glove, [-0.036, -0.07, 0.034], [-0.07, -0.106, 0.078], 0.026, 10);
+  rbox(h, mats.gloveDark, 0.06, 0.032, 0.064, -0.07, -0.104, 0.078, { rx: -0.75, r: 0.016 });
+  limb(h, mats.sleeve, [-0.076, -0.11, 0.088], [-0.22, -0.3, 0.32], 0.032, 10);
 }
 
 // ---------------------------------------------------------------------------
@@ -236,26 +236,27 @@ function addFlashRig(parent: THREE.Object3D, muzzle: V3): THREE.Group {
   flash.position.set(...muzzle);
   flash.visible = false;
   parent.add(flash);
+  // Depth-tested and placed ahead of the muzzle so the sight housing and barrel
+  // occlude the flash instead of letting it paint over the optic window.
   const mat = new THREE.MeshBasicMaterial({
     map: getFlashTexture(),
     transparent: true,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
-    depthTest: false,
     side: THREE.DoubleSide,
     toneMapped: false,
     fog: false,
   });
   const core = new THREE.Mesh(
     new THREE.IcosahedronGeometry(0.02, 1),
-    new THREE.MeshBasicMaterial({ color: 0xfff1c4, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, toneMapped: false, fog: false }),
+    new THREE.MeshBasicMaterial({ color: 0xfff1c4, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }),
   );
   core.renderOrder = 9;
   flash.add(core);
   for (let i = 0; i < 2; i++) {
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.24), mat);
     plane.rotation.z = i * (Math.PI / 4);
-    plane.position.z = 0.015 - i * 0.01;
+    plane.position.z = -0.018 - i * 0.012;
     plane.renderOrder = 10;
     flash.add(plane);
   }

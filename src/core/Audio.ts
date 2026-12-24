@@ -89,7 +89,9 @@ export class AudioSystem {
   }
 
   private shotStart(span: number): number {
-    const t = Math.max(Tone.now(), this.shotNext);
+    const now = Tone.now();
+    // Drop a deep backlog so sustained automatic fire cannot drift behind the gun.
+    const t = this.shotNext > now + 0.25 ? now : Math.max(now, this.shotNext);
     this.shotNext = t + span;
     return t;
   }
@@ -297,15 +299,15 @@ export class AudioSystem {
   private static shotProfile(kind: ShotKind): { decay: number; pitch: number; power: number; interval: number } {
     switch (kind) {
       case 'smg':
-        return { decay: 0.06, pitch: 86, power: 0.8, interval: 0.085 };
+        return { decay: 0.06, pitch: 86, power: 0.8, interval: 0.065 };
       case 'lmg':
-        return { decay: 0.125, pitch: 56, power: 1.12, interval: 0.12 };
+        return { decay: 0.125, pitch: 56, power: 1.12, interval: 0.07 };
       case 'sniper':
-        return { decay: 0.24, pitch: 44, power: 1.25, interval: 0.34 };
+        return { decay: 0.24, pitch: 44, power: 1.25, interval: 0.3 };
       case 'pistol':
-        return { decay: 0.06, pitch: 106, power: 0.72, interval: 0.085 };
+        return { decay: 0.06, pitch: 106, power: 0.72, interval: 0.12 };
       default:
-        return { decay: 0.09, pitch: 70, power: 1, interval: 0.105 };
+        return { decay: 0.09, pitch: 70, power: 1, interval: 0.08 };
     }
   }
 

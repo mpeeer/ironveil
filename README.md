@@ -49,7 +49,7 @@ Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operati
   - **M40 marksman rifle** — scoped 7.62 mm bolt rifle. `SEMI`; aiming down sights shows a round scope view with a mil-dot reticle and a zeroing plate.
   - **M9 sidearm** — quick 9 mm pistol with the fastest raise and reload.
 
-  Recoil climbs with each shot and decays back on target. Spread grows with sustained fire (bloom), movement, jumping and stance. Damage falls off with distance on every weapon. Reloads run in stages: magazine out, magazine in, bolt rack, each with its own sound. Firing ejects brass casings and muzzle smoke, with a flash, recoil kick and weapon-specific gunshot audio (plus a kill-confirm tone on a down). `B` changes fire mode, `R` reloads.
+  Recoil climbs with each shot and settles back toward the point of aim after the burst. Spread grows with sustained fire (bloom), movement, jumping and stance. Aiming down sights lines the eye up behind each weapon's sight; on narrow windows the view model scales down and moves toward the centre to stay in frame. Damage falls off with distance on every weapon. Reloads run in stages: magazine out, magazine in, bolt rack, each with its own sound. Firing ejects brass casings and muzzle smoke (neither shows through the scope), with a flash, recoil kick and weapon-specific gunshot audio (plus a kill-confirm tone on a down). `B` changes fire mode, `R` reloads.
 - **Grenades (`G`):** thrown fragmentation grenades bounce on terrain, explode after a short fuse and hurt everyone and every vehicle in the blast radius. Carry 4; the supply cache refills them.
 - **Ballistics:** simulated projectiles with gravity drop, swept raycasts, surface effects, thin-cover penetration, destructible props, barrel chain reactions and explosions. Vehicle hulls can be shot and destroyed.
 - **Cameras (`V`):** first-person and third-person on foot (with a visible low-poly operator body). Aiming down sights always uses the sights. Vehicles use a chase camera.
@@ -145,7 +145,7 @@ src/
 │   ├── weaponSpecs.ts       # Weapon specs, fire modes, skins, view profiles, optional tuning fields
 │   ├── weaponModels.ts      # Procedural first-person models, hands, sights, muzzle flash (merged per material)
 │   ├── weaponFx.ts          # Brass casing and muzzle smoke pools
-│   ├── Weapons.ts           # Weapon handling: burst, bloom, recoil climb, ADS, staged reloads, view-model pose
+│   ├── Weapons.ts           # Weapon handling: RPM cadence, burst, bloom, recoil climb, ADS sight alignment, staged reloads, view-model pose and aspect fit
 │   ├── Ballistics.ts        # Projectiles, gravity, damage falloff, penetration, impacts, explosions, grenades, dust, tracers
 │   ├── HealthSystem.ts      # Health, injury state, medkits, resupply
 │   ├── Wounds.ts            # Wounds, bleeding and triage state machine (M2)

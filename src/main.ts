@@ -52,7 +52,7 @@ import { SAVE_VERSION, type SaveData, type SaveJournalEntry } from './save/SaveS
 import { ConvoySystem, type ConvoyEvent } from './logistics/ConvoySystem';
 import { RESOURCE_KINDS } from './logistics/SupplyGraph';
 import { BallisticsSystem, pointSegmentDistance, type ImpactEvent, type HitTarget } from './combat/Ballistics';
-import { WeaponSystem, type ShotRequest } from './combat/Weapons';
+import { RECOIL_RECOVERY, RECOIL_RECOVERY_RATE, WeaponSystem, type ShotRequest } from './combat/Weapons';
 import { HealthSystem } from './combat/HealthSystem';
 import {
   WoundSystem,
@@ -227,6 +227,8 @@ class PlayerController {
   private landDip = 0;
   private pendingLandImpact = 0;
   private fov: number;
+  private recoilPitchDebt = 0;
+  private recoilYawDebt = 0;
 
   constructor(
     physics: Physics,
@@ -278,6 +280,8 @@ class PlayerController {
     this.landDip = 0;
     this.pendingLandImpact = 0;
     this.fov = this.settings.fov;
+    this.recoilPitchDebt = 0;
+    this.recoilYawDebt = 0;
   }
 
   restoreStamina(): void {
@@ -286,10 +290,26 @@ class PlayerController {
     this.staminaIdle = 0;
   }
 
-  /** Weapon kick: raises the view and nudges the aim to the side. */
+  /** Weapon kick: raises the view and nudges the aim to the side. Part of the kick settles back later. */
   addRecoil(pitchKick: number, yawKick: number): void {
     this.pitch = clamp(this.pitch + pitchKick, -PLAYER.maxPitch, PLAYER.maxPitch);
     this.yaw += yawKick;
+    this.recoilPitchDebt += pitchKick * RECOIL_RECOVERY;
+    this.recoilYawDebt += yawKick * RECOIL_RECOVERY;
+  }
+
+  /** Eases the recoverable part of recent recoil back toward the point of aim. */
+  private recoverRecoil(dt: number): void {
+    if (this.recoilPitchDebt === 0 && this.recoilYawDebt === 0) return;
+    const k = 1 - Math.exp(-RECOIL_RECOVERY_RATE * dt);
+    const dp = this.recoilPitchDebt * k;
+    const dy = this.recoilYawDebt * k;
+    this.pitch = clamp(this.pitch - dp, -PLAYER.maxPitch, PLAYER.maxPitch);
+    this.yaw -= dy;
+    this.recoilPitchDebt -= dp;
+    this.recoilYawDebt -= dy;
+    if (Math.abs(this.recoilPitchDebt) < 1e-5) this.recoilPitchDebt = 0;
+    if (Math.abs(this.recoilYawDebt) < 1e-5) this.recoilYawDebt = 0;
   }
 
   /** Consumes mouse look. Used on foot and in vehicles. */
@@ -322,6 +342,8 @@ class PlayerController {
     this.stepDistance = 0;
     this.bobAmount = 0;
     this.lookScale = 1;
+    this.recoilPitchDebt = 0;
+    this.recoilYawDebt = 0;
   }
 
   /** Pins the capsule to the active vehicle so AI, audio and mission checks use its position. */
@@ -339,12 +361,15 @@ class PlayerController {
     this.sprinting = false;
     this.horizontalSpeed = 0;
     this.grounded = true;
+    this.recoilPitchDebt = 0;
+    this.recoilYawDebt = 0;
     this.character.teleport({ x: position.x, y: position.y + 0.05, z: position.z });
   }
 
   /** Consumes stance, stamina and movement input, then commits corrected motion. */
   prepareMovement(dt: number, frame: InputFrame): void {
     this.applyLook(frame);
+    this.recoverRecoil(dt);
 
     if (frame.crouchPressed) {
       this.stance = this.stance === 'crouch' ? 'stand' : 'crouch';
@@ -781,6 +806,7 @@ class Game {
     // Combat systems.
     const weapons = new WeaponSystem();
     renderer.attachViewModel(weapons.viewModel);
+    weapons.setViewportAspect(window.innerWidth / Math.max(1, window.innerHeight));
     const ballistics = new BallisticsSystem(renderer.scene, physics, environment);
     const health = new HealthSystem({ maxHealth: 100, medkits: 2, maxMedkits: 3 });
 
@@ -902,6 +928,7 @@ class Game {
 
   private readonly onResize = (): void => {
     this.renderer.resize(window.innerWidth, window.innerHeight);
+    this.weapons.setViewportAspect(window.innerWidth / Math.max(1, window.innerHeight));
   };
 
   private handleSettingsChange(next: PlayerSettings): void {
@@ -1708,8 +1735,15 @@ class Game {
     this.squad.hearSound(stimulus);
 
     // A muzzle flash briefly cancels darkness and foliage concealment and draws the eye.
+    // The flash light sits a short way downrange so it lights the ground without washing
+    // out the first-person weapon and sights.
+    const light = {
+      x: muzzle.x + shot.direction.x * 2.6,
+      y: muzzle.y + shot.direction.y * 2.6,
+      z: muzzle.z + shot.direction.z * 2.6,
+    };
     this.stealth.triggerMuzzleFlash();
-    this.renderer.pulseMuzzleFlash(muzzle);
+    this.renderer.pulseMuzzleFlash(light, 60);
     this.enemies.noticeMuzzleFlash(this.player.feet, muzzleFlashRadius(shot.spec.noiseRadius));
   }
 
