@@ -1022,6 +1022,7 @@ export class VehicleSystem {
         feet: { x: v.position.x, y: v.position.y, z: v.position.z },
         radius: v.spec.width * 0.52 + 0.15,
         height: v.spec.height,
+        body: 'vehicle',
       });
     }
     return targets;

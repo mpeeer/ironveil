@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Physics } from '../core/Physics';
 import { Team, type AlertLevel, type Stance, type Vector3Like } from '../types';
-import type { HitTarget } from '../combat/Ballistics';
+import type { HitTarget, HitZone } from '../combat/Ballistics';
 import type { SuppressionEffects } from '../combat/Suppression';
 
 const NEUTRAL_SUPPRESSION: SuppressionEffects = { level: 0, aim: 1, move: 1, reload: 1, forcedCover: false };
@@ -69,6 +69,10 @@ export interface EnemyUnitView {
   inCover: boolean;
   /** Current bound / cover destination, or null. */
   goal: { x: number; z: number } | null;
+  /** Leg wounds: 0 healthy, 1 limping, 2 down on one knee. */
+  legHits: number;
+  /** Movement speed multiplier from leg wounds (1 = unhurt). */
+  mobility: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -336,6 +340,10 @@ interface EnemyUnit {
   animMove: number;
   deathT: number;
   fallSide: number;
+  /** Leg hits taken: 0 healthy, 1 limp (half speed), 2 crippled (down, slow crawl). */
+  legHits: number;
+  /** Seconds left on the flinch after a surviving hit. */
+  staggerTimer: number;
   /** True for units deployed at runtime (vehicle dismounts); removed on reset. */
   dynamic: boolean;
   // --- tactical fireteam state ---
@@ -379,6 +387,11 @@ function makePlan(id: FireteamId, role: FireteamRole): FireteamPlan {
     goal: null,
   };
 }
+
+/** Movement speed multipliers by leg wounds: healthy, limping, crippled. */
+const LEG_MOBILITY = [1, 0.5, 0.2] as const;
+/** Seconds a surviving torso hit flinches a hostile. */
+const STAGGER_TIME = 0.26;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -480,6 +493,8 @@ export class EnemyManager {
       animMove: 0,
       deathT: 0,
       fallSide: Math.random() < 0.5 ? -1 : 1,
+      legHits: 0,
+      staggerTimer: 0,
       dynamic: false,
       element,
       role: element === 'overwatch' ? 'overwatch' : 'maneuver',
@@ -567,6 +582,8 @@ export class EnemyManager {
       tactic: u.alive ? u.state === 'alerted' ? u.tactic || (u.inCover ? 'IN COVER' : 'HOLDING') : u.state.toUpperCase() : 'DOWN',
       inCover: u.inCover,
       goal: u.coverPos ? { x: u.coverPos.x, z: u.coverPos.z } : null,
+      legHits: u.legHits,
+      mobility: this.mobilityOf(u),
     }));
   }
 
@@ -612,7 +629,7 @@ export class EnemyManager {
     const list: HitTarget[] = [];
     for (const u of this.units) {
       if (!u.alive) continue;
-      list.push({ id: u.id, team: Team.Hostile, feet: { ...u.feet }, radius: 0.44, height: 1.88 });
+      list.push({ id: u.id, team: Team.Hostile, feet: { ...u.feet }, radius: 0.44, height: 1.88, body: 'soldier' });
     }
     return list;
   }
@@ -701,6 +718,8 @@ export class EnemyManager {
       u.patrolWait = 0;
       u.deathT = 0;
       u.fallSide = Math.random() < 0.5 ? -1 : 1;
+      u.legHits = 0;
+      u.staggerTimer = 0;
       u.role = u.element === 'overwatch' ? 'overwatch' : 'maneuver';
       u.tactic = '';
       u.boundGoal = null;
@@ -708,7 +727,10 @@ export class EnemyManager {
       u.relayPending = false;
       this.applyModelPose(u);
       u.model.group.visible = true;
+      u.model.group.rotation.x = 0;
       u.model.group.rotation.z = 0;
+      u.model.legL.rotation.x = 0;
+      u.model.legR.rotation.x = 0;
       if (u.model.marker) u.model.marker.visible = false;
     }
   }
@@ -812,14 +834,23 @@ export class EnemyManager {
     }
   }
 
+  /** Speed multiplier from leg wounds: 1 healthy, 0.5 limping, 0.2 down. */
+  private mobilityOf(e: EnemyUnit): number {
+    return LEG_MOBILITY[Math.min(2, Math.max(0, e.legHits))];
+  }
+
   /**
    * Applies damage to one hostile. Returns whether the hit landed, killed, or was ignored.
+   * A head hit always kills. Leg hits slow the hostile: one hit makes it limp at half
+   * speed, a second puts it on one knee. Other surviving hits make it flinch.
    * A surviving target is alerted and calls nearby allies.
    */
-  takeDamage(id: string, amount: number, fromPos?: Vector3Like, byPlayer = false): 'hit' | 'killed' | 'ignored' {
+  takeDamage(id: string, amount: number, fromPos?: Vector3Like, byPlayer = false, zone: HitZone = 'torso'): 'hit' | 'killed' | 'ignored' {
     const e = this.units.find((u) => u.id === id);
     if (!e || !e.alive || amount <= 0) return 'ignored';
 
+    // A head hit is always lethal, whatever the caliber or remaining health.
+    if (zone === 'head') amount = Math.max(amount, e.hp);
     e.hp -= amount;
     if (e.hp <= 0) {
       e.hp = 0;
@@ -834,6 +865,10 @@ export class EnemyManager {
       this.shareContact(e.id, fromPos ?? e.feet, 18);
       return 'killed';
     }
+
+    // Survived: apply the zone effect.
+    if (zone === 'legs') e.legHits = Math.min(2, e.legHits + 1);
+    e.staggerTimer = STAGGER_TIME;
 
     if (fromPos) {
       e.lastKnown = { ...fromPos };
@@ -1059,8 +1094,9 @@ export class EnemyManager {
         e.pathIndex = 0;
       }
       if (e.path.length > 0) {
-        e.speedNow = 1.9;
-        const step = advanceAlongPath(e.feet, e.path, e.pathIndex, 1.9, dt, this.world.heightAt, 0.5);
+        const speed = 1.9 * this.mobilityOf(e);
+        e.speedNow = speed;
+        const step = advanceAlongPath(e.feet, e.path, e.pathIndex, speed, dt, this.world.heightAt, 0.5);
         e.pathIndex = step.index;
         if (step.moved) e.yaw = turnYaw(e.yaw, Math.atan2(step.dx, step.dz), dt, 4.5);
         if (step.arrived) {
@@ -1130,6 +1166,13 @@ export class EnemyManager {
 
     if (target && visible) {
       const targetChest = { x: target.feet.x, y: target.feet.y + 1.16, z: target.feet.z };
+
+      // Two leg hits put a hostile on the ground: it holds its spot and keeps firing.
+      if (e.legHits >= 2) {
+        this.crippledFire(e, dt, target, targetChest, null);
+        e.wasVisible = true;
+        return;
+      }
 
       // Pick a shoulder-peek cover spot when the fight starts or on periodic pushes.
       if (e.coverTimer <= 0 && !e.coverPos) {
@@ -1450,7 +1493,8 @@ export class EnemyManager {
 
     let arrived = 0;
     for (const m of members) {
-      if (m.inCover && m.boundRound === plan.bounds && m.boundGoal && Math.hypot(m.feet.x - m.boundGoal.x, m.feet.z - m.boundGoal.z) < 1.6) {
+      // Downed members (two leg hits) cannot bound; do not let them stall the team's bound timer.
+      if (m.legHits >= 2 || (m.inCover && m.boundRound === plan.bounds && m.boundGoal && Math.hypot(m.feet.x - m.boundGoal.x, m.feet.z - m.boundGoal.z) < 1.6)) {
         arrived++;
       }
     }
@@ -1521,6 +1565,11 @@ export class EnemyManager {
     const contact = plan.contact ?? this.teamContact;
     if (e.reloadTimer > 0) e.reloadTimer -= dt;
     e.coverTimer -= dt;
+    // Two leg hits ground the soldier: no more bounds or cover dashes, only fire from where it fell.
+    if (e.legHits >= 2) {
+      this.crippledFire(e, dt, target, targetChest, contact);
+      return;
+    }
 
     if (plan.role === 'maneuver') {
       // New bound round (or cover lost): plan a fresh bound inside the element objective.
@@ -1639,6 +1688,31 @@ export class EnemyManager {
           e.repathTimer = 0;
         }
       }
+    }
+  }
+
+  /** Crippled hostile: cannot move, stays low and keeps firing from where it fell. */
+  private crippledFire(
+    e: EnemyUnit,
+    dt: number,
+    target: CombatTarget | null,
+    targetChest: Vector3Like | null,
+    contact: Vector3Like | null,
+  ): void {
+    e.speedNow = 0;
+    e.inCover = false;
+    e.coverPos = null;
+    e.path = [];
+    const aimAt = contact ?? target?.feet ?? e.lastKnown;
+    if (aimAt) e.yaw = turnYaw(e.yaw, Math.atan2(aimAt.x - e.feet.x, aimAt.z - e.feet.z), dt, 8);
+    if (target && targetChest) {
+      this.tryShoot(e, dt, target, targetChest);
+      e.tactic = 'DOWN - FIRING';
+    } else if (contact && this.contactAge < 6) {
+      this.trySuppress(e, dt, contact, 1.0);
+      e.tactic = 'DOWN';
+    } else {
+      e.tactic = 'DOWN';
     }
   }
 
@@ -1764,6 +1838,8 @@ export class EnemyManager {
 
   private moveToward(e: EnemyUnit, goal: Vector3Like, speed: number, dt: number): boolean {
     e.repathTimer -= dt;
+    // Leg wounds slow every move: bounds, cover dashes, searches and follow-up pushes.
+    speed *= this.mobilityOf(e);
     e.speedNow = speed;
 
     const goalMoved = !Number.isFinite(e.pathGoalX) || Math.hypot(goal.x - e.pathGoalX, goal.z - e.pathGoalZ) > 1.2;
@@ -1804,13 +1880,35 @@ export class EnemyManager {
 
   private updateAnimation(e: EnemyUnit, dt: number): void {
     this.applyModelPose(e);
-    e.model.group.rotation.z = 0;
+    if (e.staggerTimer > 0) e.staggerTimer = Math.max(0, e.staggerTimer - dt);
     const target = e.speedNow > 0.25 ? 1 : 0;
     e.animMove += (target - e.animMove) * (1 - Math.exp(-10 * dt));
     e.walkPhase += dt * (1.6 + e.speedNow * 2.4) * (target > 0 ? 1 : 0);
-    const swing = Math.sin(e.walkPhase) * 0.62 * e.animMove;
-    e.model.legL.rotation.x = swing;
-    e.model.legR.rotation.x = -swing;
+    const stride = Math.sin(e.walkPhase) * 0.62 * e.animMove;
+    const step = Math.abs(Math.sin(e.walkPhase)) * e.animMove;
+    let swingL = stride;
+    let swingR = -stride;
+    let bobY = 0;
+    let rollZ = 0;
+    if (e.legHits === 1) {
+      // Limp: the hurt leg drags, and the body dips and rolls with each step.
+      swingL = stride * 0.25;
+      swingR = -stride * 1.1;
+      bobY = step * 0.05;
+      rollZ = Math.sin(e.walkPhase) * 0.08 * e.animMove;
+    } else if (e.legHits >= 2) {
+      // Down on one knee: one leg folds back, one forward, and the body drops and crawls.
+      swingL = 1.25 + Math.sin(e.walkPhase) * 0.18 * e.animMove;
+      swingR = -1.15 - Math.sin(e.walkPhase) * 0.18 * e.animMove;
+      bobY = -0.43 + step * 0.025;
+      rollZ = 0.07;
+    }
+    e.model.legL.rotation.x = swingL;
+    e.model.legR.rotation.x = swingR;
+    e.model.group.position.y = e.feet.y + bobY;
+    e.model.group.rotation.z = rollZ;
+    // Flinch from a surviving hit: lean back briefly, then recover.
+    e.model.group.rotation.x = e.staggerTimer > 0 ? -0.24 * (e.staggerTimer / STAGGER_TIME) : 0;
 
     const marker = e.model.marker;
     if (marker) {
@@ -1825,7 +1923,10 @@ export class EnemyManager {
     const k = Math.min(1, e.deathT / 0.42);
     const eased = k * k * (3 - 2 * k);
     const group = e.model.group;
-    group.position.set(e.feet.x, e.feet.y + 0.05 * eased, e.feet.z);
+    // A hostile killed on one knee sinks from the kneel height into the ground instead of popping up.
+    const kneelDrop = e.legHits >= 2 ? -0.43 : 0;
+    group.position.set(e.feet.x, e.feet.y + kneelDrop * (1 - eased) + 0.05 * eased, e.feet.z);
+    group.rotation.x = 0;
     group.rotation.y = e.yaw;
     group.rotation.z = e.fallSide * 1.46 * eased;
     e.model.legL.rotation.x *= 0.9;

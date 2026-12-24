@@ -2011,7 +2011,7 @@ class Game {
         if (result.destroyed) this.handleVehicleDestroyed(result);
         return;
       }
-      const result = this.enemies.takeDamage(event.targetId, event.damage, this.player.feet, true);
+      const result = this.enemies.takeDamage(event.targetId, event.damage, this.player.feet, true, event.zone);
       if (result !== 'ignored') {
         const killed = result === 'killed';
         this.audio.hitMarker(Boolean(event.headshot));

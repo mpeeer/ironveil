@@ -51,7 +51,7 @@ Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operati
 
   Recoil climbs with each shot and settles back toward the point of aim after the burst. Spread grows with sustained fire (bloom), movement, jumping and stance. Aiming down sights lines the eye up behind each weapon's sight; on narrow windows the view model scales down and moves toward the centre to stay in frame. Damage falls off with distance on every weapon. Reloads run in stages: magazine out, magazine in, bolt rack, each with its own sound. Firing ejects brass casings and muzzle smoke (neither shows through the scope), with a flash, recoil kick and weapon-specific gunshot audio (plus a kill-confirm tone on a down). `B` changes fire mode, `R` reloads.
 - **Grenades (`G`):** thrown fragmentation grenades bounce on terrain, explode after a short fuse and hurt everyone and every vehicle in the blast radius. Carry 4; the supply cache refills them.
-- **Ballistics:** simulated projectiles with gravity drop, swept raycasts, surface effects, thin-cover penetration, destructible props, barrel chain reactions and explosions. Vehicle hulls can be shot and destroyed.
+- **Ballistics:** simulated projectiles with gravity drop, swept raycasts, surface effects, thin-cover penetration, destructible props, barrel chain reactions and explosions. Vehicle hulls can be shot and destroyed. Player hits on hostiles use three zones: a **head hit kills at once**, whatever the weapon or remaining health; a **torso hit** does normal damage and makes the hostile flinch; a **leg hit** limits mobility. One leg hit makes a hostile limp at half speed. A second leg hit puts it down on one knee: it stays put and keeps firing while it has a target or fresh contact, and crawls at a fifth of its speed when it has to move.
 - **Cameras (`V`):** first-person and third-person on foot (with a visible low-poly operator body). Aiming down sights always uses the sights. Vehicles use a chase camera.
 - **Vehicles (`F` enter / exit, `Q` switch seat):**
   - M1151 light tactical vehicle and M1126 APC, both with a gunner seat on an M2 .50 cal turret.
@@ -146,7 +146,7 @@ src/
 │   ├── weaponModels.ts      # Procedural first-person models, hands, sights, muzzle flash (merged per material)
 │   ├── weaponFx.ts          # Brass casing and muzzle smoke pools
 │   ├── Weapons.ts           # Weapon handling: RPM cadence, burst, bloom, recoil climb, ADS sight alignment, staged reloads, view-model pose and aspect fit
-│   ├── Ballistics.ts        # Projectiles, gravity, damage falloff, penetration, impacts, explosions, grenades, dust, tracers
+│   ├── Ballistics.ts        # Projectiles, gravity, damage falloff, hit zones (head / torso / legs), penetration, impacts, explosions, grenades, dust, tracers
 │   ├── HealthSystem.ts      # Health, injury state, medkits, resupply
 │   ├── Wounds.ts            # Wounds, bleeding and triage state machine (M2)
 │   ├── Suppression.ts       # 0..1 suppression meter per soldier: near misses, bursts, decay (M2)

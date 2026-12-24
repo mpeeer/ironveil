@@ -28,7 +28,12 @@ export interface HitTarget {
   feet: Vector3Like;
   radius: number;
   height: number;
+  /** Hit-sphere layout: a soldier (three zones) or a vehicle hull. Default 'soldier'. */
+  body?: 'soldier' | 'vehicle';
 }
+
+/** Hit zone for a character hit. Head hits are lethal; leg hits limit mobility. */
+export type HitZone = 'head' | 'torso' | 'legs';
 
 export type ImpactKind = 'world' | 'character' | 'prop' | 'explosion' | 'near_miss';
 
@@ -41,6 +46,7 @@ export interface ImpactEvent {
   targetId?: string;
   team?: Team;
   headshot?: boolean;
+  zone?: HitZone;
   propId?: string;
   propDestroyed?: boolean;
   exploded?: boolean;
@@ -156,8 +162,12 @@ interface PuffFx {
 interface SphereSpec {
   offsetY: number;
   radius: number;
-  head: boolean;
+  zone: HitZone;
 }
+
+/** Leg hits deal reduced damage; head hits keep the long-standing multiplier. */
+const LEG_DAMAGE_MULT = 0.8;
+const HEAD_DAMAGE_MULT = 2.1;
 
 function sphereHitT(
   ox: number,
@@ -427,7 +437,7 @@ export class BallisticsSystem {
       // --- character hits --------------------------------------------------
       let charT = 2;
       let charTarget: HitTarget | null = null;
-      let charHead = false;
+      let charZone: HitZone = 'torso';
       let charPoint: Vector3Like | null = null;
       for (const target of p.targets) {
         if (target.team === p.ownerTeam) continue;
@@ -437,7 +447,7 @@ export class BallisticsSystem {
           if (t < 0 || t > 1 || t >= charT) continue;
           charT = t;
           charTarget = target;
-          charHead = sphere.head;
+          charZone = sphere.zone;
           charPoint = { x: sx + segX * t, y: sy + segY * t, z: sz + segZ * t };
         }
       }
@@ -489,7 +499,7 @@ export class BallisticsSystem {
       if (charTarget && charPoint && charT <= worldT) {
         const charDist = Math.hypot(charPoint.x - p.start.x, charPoint.y - p.start.y, charPoint.z - p.start.z);
         const baseDamage = p.damage * this.falloffFactor(p, charDist);
-        const damage = charHead ? baseDamage * 2.1 : baseDamage;
+        const damage = charZone === 'head' ? baseDamage * HEAD_DAMAGE_MULT : charZone === 'legs' ? baseDamage * LEG_DAMAGE_MULT : baseDamage;
         onImpact({
           kind: 'character',
           position: charPoint,
@@ -498,9 +508,11 @@ export class BallisticsSystem {
           damage,
           targetId: charTarget.id,
           team: charTarget.team,
-          headshot: charHead,
+          headshot: charZone === 'head',
+          zone: charZone,
         });
-        this.spawnPuff(charPoint, 0xb44a3a, 0.45, 0.22, 1.7);
+        const headHit = charZone === 'head';
+        this.spawnPuff(charPoint, 0xb44a3a, headHit ? 0.58 : 0.45, headHit ? 0.28 : 0.22, headHit ? 1.9 : 1.7);
         this.removeProjectile(i);
         continue;
       }
@@ -756,13 +768,25 @@ export class BallisticsSystem {
   }
 }
 
+/**
+ * Three stacked hit spheres: legs (lower), torso (middle) and head (top).
+ * Soldiers use zones that meet near the hip line and the shoulder line of the model;
+ * vehicles keep the wider hull layout.
+ */
 function targetSpheres(target: HitTarget): SphereSpec[] {
   const r = target.radius;
   const h = target.height;
+  if (target.body === 'vehicle') {
+    return [
+      { offsetY: Math.min(0.5, h * 0.3), radius: r * 0.9, zone: 'legs' },
+      { offsetY: h * 0.56, radius: r, zone: 'torso' },
+      { offsetY: h - r * 0.55 - 0.02, radius: r * 0.55, zone: 'head' },
+    ];
+  }
   return [
-    { offsetY: Math.min(0.5, h * 0.3), radius: r * 0.9, head: false },
-    { offsetY: h * 0.56, radius: r, head: false },
-    { offsetY: h - r * 0.55 - 0.02, radius: r * 0.55, head: true },
+    { offsetY: Math.min(0.5, h * 0.24), radius: r * 0.82, zone: 'legs' },
+    { offsetY: h * 0.62, radius: r * 0.95, zone: 'torso' },
+    { offsetY: h - 0.18, radius: r * 0.46, zone: 'head' },
   ];
 }
 
