@@ -116,6 +116,8 @@ export class Renderer {
   private readonly fog: THREE.Fog;
   private readonly cloudMaterial: THREE.MeshBasicMaterial;
   private readonly cloudClusters: Array<{ group: THREE.Group; speed: number }> = [];
+  /** Short-lived world light that lets a muzzle flash illuminate nearby ground. */
+  private readonly muzzleFlashLight: THREE.PointLight;
 
   private renderScale = 1;
   private cloudiness = 0;
@@ -183,6 +185,11 @@ export class Renderer {
     const lights = this.buildLights();
     this.sun = lights.sun;
     this.hemi = lights.hemi;
+
+    this.muzzleFlashLight = new THREE.PointLight(0xffc57a, 0, 24, 2);
+    this.muzzleFlashLight.name = 'muzzle-flash-light';
+    this.muzzleFlashLight.position.set(0, -100, 0);
+    this.scene.add(this.muzzleFlashLight);
 
     this.setTimeOfDay(16, 0);
   }
@@ -434,12 +441,21 @@ export class Renderer {
     this.stars.visible = this.starMaterial.opacity > 0.01;
   }
 
-  /** Advances decorative cloud drift. Safe to call in every game state. */
+  /** Flashes a warm point light at the muzzle so night shots light the ground. */
+  pulseMuzzleFlash(position: Vector3Like, strength = 55): void {
+    this.muzzleFlashLight.position.set(position.x, position.y, position.z);
+    this.muzzleFlashLight.intensity = Math.max(this.muzzleFlashLight.intensity, strength);
+  }
+
+  /** Advances decorative cloud drift and decays the muzzle-flash light. Safe in every game state. */
   update(dt: number): void {
     if (dt <= 0) return;
     for (const cloud of this.cloudClusters) {
       cloud.group.position.x += cloud.speed * dt;
       if (cloud.group.position.x > 250) cloud.group.position.x = -250;
+    }
+    if (this.muzzleFlashLight.intensity > 0) {
+      this.muzzleFlashLight.intensity = Math.max(0, this.muzzleFlashLight.intensity - dt * 380);
     }
   }
 

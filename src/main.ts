@@ -9,7 +9,7 @@ import { AudioSystem } from './core/Audio';
 import { Input, type InputPauseReason } from './core/Input';
 import { Physics, type CharacterController } from './core/Physics';
 import { Renderer } from './core/Renderer';
-import { HUD, type BriefingInfo, type OperationCard } from './ui/HUD';
+import { HUD } from './ui/HUD';
 import { CommandMenu } from './ui/CommandMenu';
 import { InventoryPanel, type InventoryState } from './ui/Inventory';
 import { TacticalMap, MAP_BOUNDS, MAP_CANVAS, type MapPlace, type MapState } from './ui/TacticalMap';
@@ -17,12 +17,13 @@ import { loadAssetLibrary } from './assets/AssetLibrary';
 import { Environment } from './world/Environment';
 import { MissionManager } from './world/MissionManager';
 import { BallisticsSystem, type ImpactEvent, type HitTarget } from './combat/Ballistics';
-import { WeaponSystem, WEAPON_SLOT_LABELS, type ShotRequest } from './combat/Weapons';
+import { WeaponSystem, type ShotRequest } from './combat/Weapons';
 import { HealthSystem } from './combat/HealthSystem';
 import { EnemyManager, createSoldierModel, type AIWorld, type CombatTarget, type EnemyEvent, type SoldierModel, type SoldierPalette } from './ai/EnemyAI';
 import { NavMeshRuntime, PerceptionSystem } from './ai/Perception';
 import { SquadManager, type SquadEvent, type SquadOrder } from './ai/SquadAI';
-import { AirSupportSystem, type AirSupportEvent, type AirSupportRequestResult } from './support/AirSupport';
+import { StealthSystem } from './ai/Stealth';
+import { AirSupportSystem, type AirSupportEvent } from './support/AirSupport';
 import {
   VehicleSystem,
   type VehicleActiveState,
@@ -35,7 +36,6 @@ import {
   DEFAULT_PLAYER_SETTINGS,
   Team,
   type GameState,
-  type HudWeaponSnapshot,
   type InputFrame,
   type InteractableDefinition,
   type MissionDefinition,
@@ -43,7 +43,6 @@ import {
   type PauseReason,
   type PlayerSettings,
   type Stance,
-  type ThreatLevel,
   type Vector3Like,
   type WorldConfig,
 } from './types';
@@ -92,141 +91,22 @@ const PLAYER_PALETTE: SoldierPalette = {
   accent: 0xf2a541,
 };
 
-const ORDER_TOASTS: Record<SquadOrder, string> = {
-  follow: 'BRAVO // FOLLOW ME',
-  hold: 'BRAVO // HOLD POSITION',
-  move: 'BRAVO // MOVING TO MARKER',
-  engage: 'BRAVO // ENGAGE LAST CONTACT',
-};
-
-const BEARINGS = ['NORTH', 'NORTH-EAST', 'EAST', 'SOUTH-EAST', 'SOUTH', 'SOUTH-WEST', 'WEST', 'NORTH-WEST'] as const;
-
 const WEATHER_LABELS: Array<{ value: number; label: string }> = [
   { value: 0, label: 'CLEAR' },
   { value: 0.4, label: 'HAZY' },
   { value: 0.8, label: 'OVERCAST' },
 ];
 
-type OperationId = 'valley-relay' | 'thunder-run' | 'station-assault' | 'supply-denial' | 'convoy-strike';
-
-interface OperationMeta {
-  id: OperationId;
-  title: string;
-  summary: string;
-  primary: string;
-  exfil: string;
-  deployLabel: string;
-  note: string;
-  completeCopy: string;
-  objectives: string[];
+/** How far a shot's muzzle flash is visible to hostiles, scaled with the weapon report. */
+function muzzleFlashRadius(noiseRadius: number): number {
+  return clamp(noiseRadius * 0.62, 46, 66);
 }
 
-const OPERATIONS: readonly OperationMeta[] = Object.freeze([
-  {
-    id: 'valley-relay',
-    title: 'VALLEY RELAY',
-    summary: 'Restore the K-7 relay station and exfiltrate west under fire.',
-    primary: 'Restore the relay',
-    exfil: 'West ridge pickup',
-    deployLabel: 'VALLEY RELAY',
-    note: 'A hostile motorized patrol runs the valley road: an armed LTV and a truck carrying infantry. Use cover. Sprint only when you must. Open the map and press T to call a Viper 1 gun run if a fight stalls.',
-    completeCopy: 'Relay restored. You are clear of the station and on the way out of the valley.',
-    objectives: [
-      'Advance to the relay station K-7',
-      'Start the station generator',
-      'Bring the relay online at the terminal',
-      'Exfiltrate to the west ridge pickup',
-    ],
-  },
-  {
-    id: 'thunder-run',
-    title: 'THUNDER RUN',
-    summary: 'Lead a full combined-arms push: task air support, break the convoy and clear the K-7 garrison.',
-    primary: 'Break the valley defense',
-    exfil: 'West ridge pickup',
-    deployLabel: 'THUNDER RUN',
-    note: 'Combined-arms assault. Open the tactical map (Tab), move the cursor onto the hostile convoy and press T to task one of two Viper 1 gun runs. Armour, Bravo squad and the helicopter are available. Break the convoy, kill at least seven hostiles and exfiltrate west.',
-    completeCopy: 'The valley defense is broken. Viper 1 is off station and you are clear of K-7.',
-    objectives: [
-      'Seize the road checkpoint',
-      'Destroy the hostile convoy',
-      'Break the K-7 garrison',
-      'Exfiltrate to the west ridge pickup',
-    ],
-  },
-  {
-    id: 'station-assault',
-    title: 'STATION ASSAULT',
-    summary: 'Break the hostile garrison holding Relay Station K-7, then leave the valley.',
-    primary: 'Eliminate the garrison',
-    exfil: 'West ridge pickup',
-    deployLabel: 'STATION ASSAULT',
-    note: 'Advance north along the valley road. Hostile patrols hold the approach and the pad. Your Bravo squad and the M1151 near the insertion point can help. Kill at least four hostiles, then walk out to the west ridge.',
-    completeCopy: 'Relay Station K-7 is secure. The hostile garrison is broken and you are clear of the valley.',
-    objectives: [
-      'Advance to the relay station K-7',
-      'Eliminate at least 4 hostiles',
-      'Exfiltrate to the west ridge pickup',
-    ],
-  },
-  {
-    id: 'supply-denial',
-    title: 'SUPPLY DENIAL',
-    summary: 'Destroy the fuel barrels and supply crate at the station, then exfiltrate west.',
-    primary: 'Destroy the enemy supplies',
-    exfil: 'West ridge pickup',
-    deployLabel: 'SUPPLY DENIAL',
-    note: 'Shoot the fuel barrels or use grenades. The fuel dump sits east of the generator, and a supply crate is stacked west of the command post. One explosion can set off nearby barrels, so keep your distance.',
-    completeCopy: 'Enemy fuel and supplies are destroyed. You are clear of the station and on the way out.',
-    objectives: [
-      'Move to the station supply area',
-      'Destroy both fuel barrels and the supply crate',
-      'Exfiltrate to the west ridge pickup',
-    ],
-  },
-  {
-    id: 'convoy-strike',
-    title: 'CONVOY STRIKE',
-    summary: 'Ambush the hostile convoy on the valley road, destroy both vehicles, then exfiltrate west.',
-    primary: 'Destroy the hostile convoy',
-    exfil: 'West ridge pickup',
-    deployLabel: 'CONVOY STRIKE',
-    note: 'A hostile LTV with a .50 cal gunner and a cargo truck patrol the valley road south of the station. Destroy both vehicles. The truck dismounts three infantry when it spots you, and the LTV gunner hurts. The tank near the insertion point can end the fight fast.',
-    completeCopy: 'The hostile convoy is burning on the valley road. You are clear of the station and on the way out.',
-    objectives: [
-      'Move to the road south of the station',
-      'Destroy the hostile LTV and cargo truck',
-      'Exfiltrate to the west ridge pickup',
-    ],
-  },
-]);
-
-const OPERATION_MAP: Record<string, OperationMeta> = Object.fromEntries(OPERATIONS.map((op) => [op.id, op]));
-
-const OPERATION_CARDS: OperationCard[] = OPERATIONS.map((op) => ({
-  id: op.id,
-  title: op.title,
-  summary: op.summary,
-  objectives: op.objectives,
-}));
+/** Copy shown on the after-action report when the valley operation is complete. */
+const VALLEY_RELAY_COMPLETE_COPY = 'Relay restored. You are clear of the station and on the way out of the valley.';
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-/** Compass word from one world point toward another (north is -Z, east is +X). */
-function bearingWord(from: Vector3Like, to: Vector3Like): string {
-  const dx = to.x - from.x;
-  const dz = to.z - from.z;
-  const deg = (((Math.atan2(dx, -dz) * 180) / Math.PI) % 360 + 360) % 360;
-  return BEARINGS[Math.round(deg / 45) % 8];
-}
-
-/** Tactical-map grid reference: columns A.. by 20 m of X, rows 1.. by 20 m of Z. */
-function gridReference(point: Vector3Like): string {
-  const col = clamp(Math.floor((point.x - MAP_BOUNDS.minX) / 20), 0, 11);
-  const row = clamp(Math.floor((point.z - MAP_BOUNDS.minZ) / 20) + 1, 1, 9);
-  return `${String.fromCharCode(65 + col)}${row}`;
 }
 
 function loadSettings(): PlayerSettings {
@@ -591,7 +471,7 @@ class PlayerController {
   }
 }
 
-function buildMission(environment: Environment, operation: OperationId): MissionDefinition {
+function buildMission(environment: Environment): MissionDefinition {
   const generator = environment.getInteractable('generator');
   const terminal = environment.getInteractable('terminal');
   if (!generator || !terminal) throw new Error('The station interactables are missing.');
@@ -606,117 +486,6 @@ function buildMission(environment: Environment, operation: OperationId): Mission
     target: exfilTarget,
     radius: 4.6,
   };
-
-  if (operation === 'thunder-run') {
-    return {
-      id: 'operation-thunder-run',
-      title: 'OPERATION // THUNDER RUN',
-      objectives: [
-        {
-          id: 'reach-checkpoint',
-          title: 'Seize the road checkpoint',
-          detail: 'Push north to the road bend south of the convoy. Open the map and press T to task a Viper 1 gun run before closing in.',
-          kind: 'move',
-          target: { x: 2, y: environment.heightAt(2, 35) + 1.2, z: 35 },
-          radius: 10.5,
-        },
-        {
-          id: 'destroy-convoy',
-          title: 'Destroy the hostile convoy',
-          detail: 'Destroy the armed LTV and the cargo truck. A Viper 1 gun run or the M1 tank makes short work of armour.',
-          kind: 'destroy',
-          target: { x: 0, y: environment.heightAt(0, 10) + 1.2, z: 10 },
-          targetVehicles: ['e-ltv-1', 'e-truck-1'],
-        },
-        {
-          id: 'break-garrison',
-          title: 'Break the K-7 garrison',
-          detail: 'Eliminate at least seven hostiles in the valley. Use cover, Bravo squad and close air support.',
-          kind: 'eliminate',
-          target: stationTarget,
-          count: 7,
-        },
-        exfil,
-      ],
-    };
-  }
-
-  if (operation === 'station-assault') {
-    return {
-      id: 'operation-station-assault',
-      title: 'OPERATION // STATION ASSAULT',
-      objectives: [
-        {
-          id: 'reach-station',
-          title: 'Advance to the relay station',
-          detail: 'Move north along the valley road. Hostile patrols hold the approach and the pad.',
-          kind: 'move',
-          target: stationTarget,
-          radius: 16.5,
-        },
-        {
-          id: 'eliminate-garrison',
-          title: 'Eliminate the hostile garrison',
-          detail: 'Kill at least 4 hostiles in the valley. Use cover, grenades and your Bravo squad.',
-          kind: 'eliminate',
-          target: stationTarget,
-          count: 4,
-        },
-        exfil,
-      ],
-    };
-  }
-
-  if (operation === 'convoy-strike') {
-    return {
-      id: 'operation-convoy-strike',
-      title: 'OPERATION // CONVOY STRIKE',
-      objectives: [
-        {
-          id: 'reach-ambush',
-          title: 'Move to the road south of the station',
-          detail: 'Advance north along the valley road. The hostile convoy patrols between the station and the ridge.',
-          kind: 'move',
-          target: { x: 2, y: environment.heightAt(2, 36) + 1.2, z: 36 },
-          radius: 12,
-        },
-        {
-          id: 'destroy-convoy',
-          title: 'Destroy the hostile LTV and cargo truck',
-          detail: 'Kill both convoy vehicles. Use the tank, grenades or massed rifle fire. The truck dismounts infantry on contact.',
-          kind: 'destroy',
-          target: { x: 0, y: environment.heightAt(0, 28) + 1.2, z: 28 },
-          targetVehicles: ['e-ltv-1', 'e-truck-1'],
-        },
-        exfil,
-      ],
-    };
-  }
-
-  if (operation === 'supply-denial') {
-    return {
-      id: 'operation-supply-denial',
-      title: 'OPERATION // SUPPLY DENIAL',
-      objectives: [
-        {
-          id: 'reach-supply',
-          title: 'Move to the station supply area',
-          detail: 'Push north to Relay Station K-7. The fuel dump is east of the generator; the crate stack is west of the command post.',
-          kind: 'move',
-          target: { x: 4, y: environment.stationY + 1.2, z: -17 },
-          radius: 15,
-        },
-        {
-          id: 'destroy-supplies',
-          title: 'Destroy the fuel barrels and supply crate',
-          detail: 'Destroy both fuel barrels east of the generator and the supply crate west of the command post. Explosions set off nearby barrels.',
-          kind: 'destroy',
-          targetIds: ['barrel-pad-a', 'barrel-pad-b', 'crate-pad-0'],
-        },
-        exfil,
-      ],
-    };
-  }
 
   return {
     id: 'operation-valley-relay',
@@ -733,7 +502,7 @@ function buildMission(environment: Environment, operation: OperationId): Mission
       {
         id: 'start-generator',
         title: 'Start the station generator',
-        detail: 'Find the generator east of the terminal. Hold E to bring power online.',
+        detail: 'Hold E at the generator east of the terminal to power the station. Lit pad areas expose you; hold E again to cut the lights.',
         kind: 'interact',
         interactableId: generator.id,
       },
@@ -794,8 +563,6 @@ class Game {
   private mapCursor = { x: 0, z: 0 };
   private inventoryOpen = false;
   private noiseTimer = 0;
-  private radioToastCooldown = 0;
-  private woundedNotified = false;
 
   // Vehicles and equipment.
   private thirdPerson = false;
@@ -812,12 +579,6 @@ class Game {
   private weatherTarget = 0;
   private weatherTimer = 100;
 
-  // Rolling render stats for the low-poly performance readout.
-  private perfFrames = 0;
-  private perfTime = 0;
-
-  private currentOperation: OperationId = 'valley-relay';
-
   private constructor(
     private readonly physics: Physics,
     private readonly renderer: Renderer,
@@ -833,6 +594,7 @@ class Game {
     private readonly nav: NavMeshRuntime,
     private readonly enemies: EnemyManager,
     private readonly squad: SquadManager,
+    private readonly stealth: StealthSystem,
     private readonly tacticalMap: TacticalMap,
     private readonly commandMenu: CommandMenu,
     private readonly vehicles: VehicleSystem,
@@ -843,8 +605,6 @@ class Game {
     private readonly debug: boolean,
   ) {
     this.bind();
-    this.hud.setOperations(OPERATION_CARDS);
-    this.applyBriefing();
     this.showMenu();
   }
 
@@ -909,12 +669,14 @@ class Game {
       heightAt: (x, z) => environment.heightAt(x, z),
     });
     nav.build();
+    const stealth = new StealthSystem(environment.getFoliageZones());
     const aiWorld: AIWorld = {
       scene: renderer.scene,
       nav,
       perception,
       physics,
       heightAt: (x, z) => environment.heightAt(x, z),
+      stealth,
     };
     const enemies = new EnemyManager(aiWorld);
     const squad = new SquadManager(aiWorld);
@@ -926,7 +688,7 @@ class Game {
     const inventory = new InventoryPanel(uiRoot);
     hud.setSettings(settings);
 
-    const mission = new MissionManager(environment, buildMission(environment, 'valley-relay'), {
+    const mission = new MissionManager(environment, buildMission(environment), {
       isVehicleDestroyed: (id) => vehicles.isDestroyed(id),
       getVehiclePosition: (id) => {
         const view = vehicles.getViews().find((v) => v.id === id);
@@ -962,6 +724,7 @@ class Game {
       nav,
       enemies,
       squad,
+      stealth,
       tacticalMap,
       commandMenu,
       vehicles,
@@ -983,12 +746,6 @@ class Game {
     this.hud.onResume = () => this.resumeRun();
     this.hud.onRestart = () => this.restartRun();
     this.hud.onMainMenu = () => this.returnToMenu();
-    this.hud.onSelectOperation = (id) => {
-      if (this.state !== 'menu' || !OPERATION_MAP[id]) return;
-      this.currentOperation = id as OperationId;
-      this.applyBriefing();
-      this.startRun();
-    };
     this.hud.onSettingsChange = (next) => this.handleSettingsChange(next);
     this.commandMenu.onOrder = (order) => this.handleSquadOrder(order);
 
@@ -1005,18 +762,6 @@ class Game {
     this.renderer.resize(window.innerWidth, window.innerHeight);
   };
 
-  private applyBriefing(): void {
-    const op = OPERATION_MAP[this.currentOperation];
-    const briefing: BriefingInfo = {
-      title: op.title,
-      deployLabel: `DEPLOY // ${op.deployLabel}`,
-      primary: op.primary,
-      exfil: op.exfil,
-      note: op.note,
-    };
-    this.hud.setBriefing(briefing);
-  }
-
   private handleSettingsChange(next: PlayerSettings): void {
     Object.assign(this.settings, next);
     saveSettings(this.settings);
@@ -1027,6 +772,13 @@ class Game {
   /** Read-only state summary for debugging and automated checks. */
   debugState(): Record<string, unknown> {
     const snapshot = this.mission.getSnapshot();
+    const stealth = this.stealth.profileAt(
+      this.player.feet.x,
+      this.player.feet.z,
+      this.player.stance,
+      this.player.sprinting,
+      this.vehicles.isDriving,
+    );
     return {
       state: this.state,
       mapOpen: this.mapOpen,
@@ -1035,7 +787,7 @@ class Game {
       inventoryOpen: this.inventoryOpen,
       commandOpen: this.commandMenu.isOpen,
       panelOpen: this.hud.isPanelOpen,
-      operation: this.currentOperation,
+      operation: 'valley-relay',
       player: {
         x: this.player.feet.x,
         y: this.player.feet.y,
@@ -1081,6 +833,9 @@ class Game {
       waypoint: this.waypoint ? { ...this.waypoint } : null,
       timeOfDay: this.timeOfDay,
       weather: this.weatherCloud,
+      generatorOn: this.environment.isPowered,
+      poweredLights: this.environment.getPoweredLightZones().length,
+      stealth,
       settings: { ...this.settings },
       kills: this.kills,
       enemies: this.enemies.getEnemyView(),
@@ -1135,7 +890,7 @@ class Game {
     this.vehicles.reset();
     this.airSupport.reset();
     this.environment.reset();
-    this.mission.load(buildMission(this.environment, this.currentOperation));
+    this.mission.load(buildMission(this.environment));
     this.ballistics.clear();
     this.weapons.reset();
     this.health.reset();
@@ -1148,8 +903,6 @@ class Game {
 
     this.kills = 0;
     this.noiseTimer = 0;
-    this.radioToastCooldown = 0;
-    this.woundedNotified = false;
     this.missionSnapshot = null;
 
     this.thirdPerson = false;
@@ -1164,6 +917,8 @@ class Game {
     this.weatherCloud = 0;
     this.weatherTarget = 0;
     this.weatherTimer = 100;
+    this.stealth.reset();
+    this.stealth.update(0, this.timeOfDay, this.weatherCloud, this.environment.getPoweredLightZones());
     this.renderer.setTimeOfDay(this.timeOfDay, this.weatherCloud);
     this.audio.setVehicleAudio(null, 0);
 
@@ -1286,7 +1041,7 @@ class Game {
         squadTotal: this.squad.totalCount,
         health: this.health.current,
       },
-      OPERATION_MAP[this.currentOperation]?.completeCopy,
+      VALLEY_RELAY_COMPLETE_COPY,
     );
   }
 
@@ -1321,7 +1076,6 @@ class Game {
       z: -Math.cos(this.player.yaw) * Math.cos(this.player.pitch),
     };
     this.audio.uiClick();
-    this.hud.toast(`VEHICLE // ${near.name}`, 'info');
   }
 
   private placeOnFoot(exit: VehicleEjection): void {
@@ -1334,13 +1088,11 @@ class Game {
 
   private ejectPlayer(exit: VehicleEjection): void {
     this.placeOnFoot(exit);
-    this.hud.toast('VEHICLE DESTROYED // EJECTED', 'warn');
   }
 
   private handleVehicleDestroyed(result: VehicleDamageResult): void {
     this.audio.explosion(result.position);
     this.ballistics.spawnExplosion(result.position);
-    this.hud.toast(`VEHICLE DESTROYED // ${result.name}`, 'warn');
     const eject = this.vehicles.takeEjection();
     if (eject) this.ejectPlayer(eject);
   }
@@ -1403,7 +1155,6 @@ class Game {
     this.currentInteractable = null;
     this.interactProgress = 0;
     this.interactConsumed = false;
-    this.hud.setPrompt(null);
   }
 
   private findNearestInteractable(): InteractableDefinition | null {
@@ -1460,10 +1211,15 @@ class Game {
     if (!applied) {
       this.interactProgress = 0;
       this.interactConsumed = false;
+      if (item.kind === 'terminal' && !this.environment.isPowered) {
+        this.audio.dryFire();
+      }
       return;
     }
 
-    const advanced = this.mission.completeInteraction(item.id);
+    // Cutting the generator must never satisfy a "start generator" objective.
+    const advanced =
+      item.kind === 'generator' && !this.environment.isPowered ? false : this.mission.completeInteraction(item.id);
     if (advanced) {
       this.interactProgress = 0;
       this.audio.interactComplete();
@@ -1476,7 +1232,10 @@ class Game {
       this.weapons.refill();
       this.grenades = MAX_GRENADES;
       this.audio.interactComplete();
-      this.hud.toast('SUPPLIES SECURED // AMMO, MEDKITS, FRAGS, STAMINA RESTORED', 'success');
+    } else if (item.kind === 'generator') {
+      // Generator cuts and restarts after its objective is done (or outside Valley Relay).
+      this.interactProgress = 0;
+      this.audio.interactComplete();
     } else {
       this.interactProgress = 0;
       this.interactConsumed = false;
@@ -1507,6 +1266,11 @@ class Game {
     const stimulus = { position: this.player.feet, radius: shot.spec.noiseRadius, loudness: 1, kind: 'gunfire' as const };
     this.enemies.hearSound(stimulus);
     this.squad.hearSound(stimulus);
+
+    // A muzzle flash briefly cancels darkness and foliage concealment and draws the eye.
+    this.stealth.triggerMuzzleFlash();
+    this.renderer.pulseMuzzleFlash(muzzle);
+    this.enemies.noticeMuzzleFlash(this.player.feet, muzzleFlashRadius(shot.spec.noiseRadius));
   }
 
   private vehicleFire(shot: VehicleShot): void {
@@ -1525,6 +1289,10 @@ class Game {
     const stimulus = { position: this.player.feet, radius: shot.spec.noiseRadius, loudness: 1, kind: 'gunfire' as const };
     this.enemies.hearSound(stimulus);
     this.squad.hearSound(stimulus);
+
+    this.stealth.triggerMuzzleFlash();
+    this.renderer.pulseMuzzleFlash(shot.origin, 90);
+    this.enemies.noticeMuzzleFlash(this.player.feet, muzzleFlashRadius(shot.spec.noiseRadius) + 6);
   }
 
   private throwGrenade(): void {
@@ -1551,14 +1319,7 @@ class Game {
 
   private useMedkit(): void {
     if (this.health.current <= 0) return;
-    if (this.health.useMedkit()) {
-      this.audio.medkit();
-      this.hud.toast('MEDKIT APPLIED // +55 HEALTH', 'success');
-    } else if (this.health.medkitCount <= 0) {
-      this.hud.toast('NO MEDKITS LEFT', 'warn');
-    } else if (this.health.current >= this.health.maxHealth) {
-      this.hud.toast('HEALTH ALREADY FULL', 'info');
-    }
+    if (this.health.useMedkit()) this.audio.medkit();
   }
 
   private applyPlayerDamage(amount: number): void {
@@ -1590,17 +1351,11 @@ class Game {
       this.killPlayer();
       return;
     }
-
-    if (!this.woundedNotified && this.health.current < 30) {
-      this.woundedNotified = true;
-      this.hud.toast('CRITICALLY WOUNDED // USE MEDKIT [H]', 'warn');
-    }
   }
 
   private handleVehicleDestroyedNoEject(result: VehicleDamageResult): void {
     this.audio.explosion(result.position);
     this.ballistics.spawnExplosion(result.position);
-    this.hud.toast(`VEHICLE DESTROYED // ${result.name}`, 'warn');
   }
 
   private killPlayer(): void {
@@ -1617,28 +1372,10 @@ class Game {
     const result = this.airSupport.request(target, this.player.feet);
     if (!result.ok) {
       this.audio.dryFire();
-      this.hud.toast(this.airSupportFailure(result), 'warn');
       return;
     }
     this.audio.radioBeep(false);
     if (this.mapOpen) this.closeMap();
-    this.hud.toast(`VIPER 1 // GUN RUN TASKED ON GRID ${gridReference(target)} // CLEAR 22 M`, 'info');
-  }
-
-  private airSupportFailure(result: AirSupportRequestResult): string {
-    if (result.ok) return '';
-    switch (result.reason) {
-      case 'busy':
-        return 'VIPER 1 // GUN RUN ALREADY IN PROGRESS';
-      case 'empty':
-        return 'VIPER 1 // WINCHESTER, NO SORTIES LEFT';
-      case 'cooldown':
-        return `VIPER 1 // REARMING, READY IN ${Math.ceil(this.airSupport.getStatus().cooldown)}S`;
-      case 'too-close':
-        return 'AIR SUPPORT // TARGET TOO CLOSE, KEEP 22 M CLEAR';
-      case 'too-far':
-        return 'AIR SUPPORT // TARGET OUT OF RANGE';
-    }
   }
 
   private processAirSupportEvents(events: AirSupportEvent[]): void {
@@ -1647,7 +1384,6 @@ class Game {
         case 'inbound':
           this.audio.radioBeep(true);
           this.audio.airFlyby(event.target);
-          this.hud.toast('VIPER 1 // INBOUND, GUN RUN', 'warn');
           break;
         case 'round':
           this.ballistics.spawnTracer(event.from, event.to, 0xffd27a, 0.13);
@@ -1659,7 +1395,6 @@ class Game {
           break;
         case 'complete':
           this.audio.radioBeep(false);
-          this.hud.toast('VIPER 1 // EGRESSING, GUN RUN COMPLETE', 'info');
           break;
       }
     }
@@ -1716,7 +1451,6 @@ class Game {
     for (const w of wrecked) {
       this.audio.explosion(w.position);
       this.ballistics.spawnExplosion(w.position);
-      this.hud.toast(`VEHICLE DESTROYED // ${w.name}`, 'warn');
     }
     const eject = this.vehicles.takeEjection();
     if (eject) {
@@ -1733,7 +1467,6 @@ class Game {
     for (const prop of destroyedProps) {
       this.ballistics.spawnExplosion(prop.position);
       if (prop.kind === 'barrel') {
-        this.hud.toast('BARREL DETONATED', 'warn');
         this.resolveExplosion(prop.position, 4.6, 95);
         if (this.state !== 'playing') return;
       }
@@ -1754,7 +1487,6 @@ class Game {
         const result = this.vehicles.applyDamage(id, event.damage * 0.32);
         if (result.applied) {
           this.audio.hitMarker(false);
-          this.hud.hitMarker(false);
         }
         if (result.destroyed) this.handleVehicleDestroyed(result);
         return;
@@ -1764,8 +1496,6 @@ class Game {
         const killed = result === 'killed';
         this.audio.hitMarker(Boolean(event.headshot));
         if (killed) this.audio.killConfirm();
-        this.hud.hitMarker(Boolean(event.headshot), killed);
-        if (killed) this.hud.killFeed?.(event.headshot ? 'HEADSHOT' : 'HOSTILE DOWN', Boolean(event.headshot));
       }
       return;
     }
@@ -1773,13 +1503,12 @@ class Game {
     if (event.exploded && event.propId) {
       const prop = this.environment.getProp(event.propId);
       const center = prop ? prop.position : event.position;
-      this.hud.toast('BARREL DETONATED', 'warn');
       this.resolveExplosion(center, event.explosionRadius ?? 4.6, event.explosionDamage ?? 95);
     }
   }
 
   // -------------------------------------------------------------------------
-  // AI events → audio, visuals, health, toasts
+  // AI events → audio, visuals, health
   // -------------------------------------------------------------------------
 
   private processEnemyEvents(events: EnemyEvent[]): void {
@@ -1800,10 +1529,6 @@ class Game {
         }
         case 'radio': {
           this.audio.radioBeep(true);
-          if (this.radioToastCooldown <= 0) {
-            this.radioToastCooldown = 5;
-            this.hud.toast('HOSTILE RADIO // CONTACT REPORTED', 'warn');
-          }
           break;
         }
         case 'killed': {
@@ -1824,21 +1549,15 @@ class Game {
         }
         case 'damage': {
           const result = this.enemies.takeDamage(event.targetId, event.amount, this.player.feet, false);
-          if (result !== 'ignored') {
-            this.audio.hitMarker(event.headshot);
-            this.hud.hitMarker(event.headshot);
-          }
+          if (result !== 'ignored') this.audio.hitMarker(event.headshot);
           break;
         }
         case 'callout': {
           this.audio.radioBeep(false);
-          const dist = Math.round(Math.hypot(event.position.x - this.player.feet.x, event.position.z - this.player.feet.z));
-          this.hud.toast(`${event.name} // CONTACT ${bearingWord(this.player.feet, event.position)} ${dist} M`, 'warn');
           break;
         }
         case 'down': {
           this.audio.spatialCue(event.position, 'danger');
-          this.hud.toast(`${event.name} IS DOWN`, 'warn');
           break;
         }
       }
@@ -1886,7 +1605,6 @@ class Game {
     this.waypoint = wp;
     this.environment.setWaypoint(wp);
     this.audio.uiClick();
-    this.hud.toast(`WAYPOINT SET // GRID ${gridReference(wp)}`, 'info');
   }
 
   private buildMapState(): MapState {
@@ -1975,13 +1693,6 @@ class Game {
     this.squad.issueOrder(order, destination);
     this.audio.uiClick();
     this.commandMenu.hide();
-
-    if (order === 'move' && destination) {
-      const label = this.waypoint ? 'BRAVO // MOVING TO WAYPOINT' : ORDER_TOASTS.move;
-      this.hud.toast(`${label} // GRID ${gridReference(destination)}`, 'info');
-    } else {
-      this.hud.toast(ORDER_TOASTS[order], 'info');
-    }
   }
 
   // -------------------------------------------------------------------------
@@ -2009,7 +1720,6 @@ class Game {
 
     this.environment.setObjectiveMarker(active.target);
     if (hadObjective) this.audio.objectiveCue();
-    this.hud.toast(`OBJECTIVE // ${active.title.toUpperCase()}`, 'info');
   }
 
   private updateHud(snapshot: MissionSnapshot): void {
@@ -2021,65 +1731,7 @@ class Game {
     const distance = target
       ? Math.hypot(target.x - this.player.feet.x, target.z - this.player.feet.z)
       : null;
-
-    const alerted = this.enemies.alertedCount;
-    const suspicious = this.enemies.suspiciousCount;
-    let threat: ThreatLevel = 'clear';
-    let threatDetail = 'NO CONTACTS';
-    if (alerted > 0) {
-      threat = 'combat';
-      threatDetail = `${alerted} ALERTED${suspicious > 0 ? ` · ${suspicious} SEARCHING` : ''}`;
-    } else if (suspicious > 0) {
-      threat = 'suspicious';
-      threatDetail = `${suspicious} SEARCHING`;
-    }
-
     const driving = this.vehicles.isDriving;
-    const weapon = this.weapons;
-    const vehicleWeapon = this.vehicles.getActiveWeaponState();
-
-    let weaponSnapshot: HudWeaponSnapshot;
-    if (driving && vehicleWeapon) {
-      weaponSnapshot = {
-        name: `${vehicleWeapon.name} // TURRET`,
-        role: 'VEHICLE WEAPON',
-        caliber: '',
-        slotIndex: 0,
-        slotCount: 0,
-        magazineSize: 0,
-        ammoInMag: vehicleWeapon.ammo,
-        reserve: -1,
-        fireMode: vehicleWeapon.fireMode,
-        reloading: false,
-        reloadProgress: 0,
-        ads: false,
-        spread: 0.5,
-        scopeT: 0,
-        slotLabels: [],
-      };
-    } else {
-      weaponSnapshot = {
-        name: weapon.equipped.name,
-        role: weapon.equipped.role ?? '',
-        caliber: weapon.equipped.caliber,
-        slotIndex: weapon.equippedSlot,
-        slotCount: weapon.slotCount,
-        magazineSize: weapon.equipped.magazineSize,
-        ammoInMag: weapon.ammoInMag,
-        reserve: weapon.reserve,
-        fireMode: weapon.fireMode,
-        reloading: weapon.isReloading,
-        reloadProgress: weapon.reloadProgress,
-        ads: weapon.adsActive,
-        spread: weapon.spread,
-        scopeT: weapon.scopeT,
-        slotLabels: [...WEAPON_SLOT_LABELS],
-      };
-    }
-
-    const nearVehicle = driving ? null : this.vehicles.findNearest(this.player.feet);
-    const scopedSniper = !driving && weapon.equipped.skin === 'sniper' && weapon.adsT > 0.55;
-    const reticleVisible = driving ? vehicleWeapon !== null : !scopedSniper;
 
     this.hud.update({
       objectiveTitle: active.title,
@@ -2087,38 +1739,11 @@ class Game {
       objectiveIndex: snapshot.activeIndex,
       objectiveTotal: snapshot.objectives.length,
       objectiveDistance: distance,
-      heading: (-this.player.yaw * 180) / Math.PI,
-      stance: this.player.stance,
-      stamina: this.player.stamina,
-      sprinting: this.player.sprinting,
-      elapsed: snapshot.elapsed,
       health: this.health.current,
       maxHealth: this.health.maxHealth,
-      medkits: this.health.medkitCount,
-      squadAlive: this.squad.aliveCount,
-      squadTotal: this.squad.totalCount,
-      threat,
-      threatDetail,
-      weapon: weaponSnapshot,
-      grenades: this.grenades,
-      maxGrenades: MAX_GRENADES,
-      vehicle: this.vehicles.getActiveHud(),
-      vehiclePrompt: nearVehicle ? nearVehicle.name : null,
-      reticleVisible,
-      scoped: scopedSniper && weapon.scopeT > 0.55,
-      scopeT: driving ? 0 : weapon.scopeT,
+      inVehicle: driving,
+      scopeT: driving ? 0 : this.weapons.scopeT,
     });
-
-    const interactable = this.currentInteractable;
-    if (interactable && !driving) {
-      this.hud.setPrompt({
-        label: interactable.label,
-        hint: this.interactConsumed ? 'Complete' : interactable.hint,
-        progress: this.interactConsumed ? 1 : this.interactProgress,
-      });
-    } else {
-      this.hud.setPrompt(null);
-    }
   }
 
   // -------------------------------------------------------------------------
@@ -2154,20 +1779,10 @@ class Game {
     }
 
     this.renderer.render();
-
-    this.perfFrames++;
-    this.perfTime += dt;
-    if (this.perfTime >= 0.5) {
-      const info = this.renderer.renderer.info.render;
-      this.hud.setPerf(this.perfFrames / this.perfTime, info.triangles, info.calls);
-      this.perfFrames = 0;
-      this.perfTime = 0;
-    }
   };
 
   private playFrame(dt: number): void {
     const inputFrame = this.input.consumeFrame();
-    this.radioToastCooldown = Math.max(0, this.radioToastCooldown - dt);
     this.grenadeCooldown = Math.max(0, this.grenadeCooldown - dt);
 
     // --- overlay toggles -----------------------------------------------------
@@ -2206,9 +1821,8 @@ class Game {
 
     // Outside the map, T re-tasks the last waypoint if one exists. It is handled
     // after the inventory pause check so a paused inventory cannot task sorties.
-    if (inputFrame.airSupportPressed) {
-      if (this.waypoint) this.requestAirSupport(this.waypoint.x, this.waypoint.z);
-      else this.hud.toast('AIR SUPPORT // OPEN MAP [TAB], MOVE CURSOR TO TARGET, PRESS T', 'info');
+    if (inputFrame.airSupportPressed && this.waypoint) {
+      this.requestAirSupport(this.waypoint.x, this.waypoint.z);
     }
 
     // --- world clock and weather --------------------------------------------
@@ -2218,10 +1832,10 @@ class Game {
       this.weatherTimer = 70 + Math.random() * 70;
       const pick = WEATHER_LABELS[Math.floor(Math.random() * WEATHER_LABELS.length)];
       this.weatherTarget = pick.value;
-      this.hud.toast(`WEATHER // ${pick.label}`, 'info');
     }
     this.weatherCloud += (this.weatherTarget - this.weatherCloud) * Math.min(1, dt * 0.35);
     this.renderer.setTimeOfDay(this.timeOfDay, this.weatherCloud);
+    this.stealth.update(dt, this.timeOfDay, this.weatherCloud, this.environment.getPoweredLightZones());
 
     // --- on-foot / vehicle mode switches -------------------------------------
     if (!this.vehicles.isDriving) {
@@ -2234,8 +1848,6 @@ class Game {
       if (exit) {
         this.placeOnFoot(exit);
         inputFrame.vehiclePressed = false;
-      } else {
-        this.hud.toast('LAND BEFORE EXITING', 'warn');
       }
     }
 
@@ -2345,21 +1957,11 @@ class Game {
 
   /** Resolves hostile vehicle shots, crew alerts and dismounts into game state. */
   private processVehicleEvents(): void {
-    for (const alert of this.vehicles.drainAlerts()) {
-      this.audio.radioBeep(true);
-      if (this.radioToastCooldown <= 0) {
-        this.radioToastCooldown = 6;
-        const dist = Math.round(Math.hypot(alert.x - this.player.feet.x, alert.z - this.player.feet.z));
-        this.hud.toast(`HOSTILE VEHICLE // CONTACT ${bearingWord(this.player.feet, alert)} ${dist} M`, 'warn');
-      }
-    }
+    if (this.vehicles.drainAlerts().length > 0) this.audio.radioBeep(true);
 
     for (const drop of this.vehicles.drainDeployments()) {
       const count = this.enemies.deployReinforcements(drop.position, drop.count, drop.contact);
-      if (count > 0) {
-        this.audio.radioBeep(true);
-        this.hud.toast(`QRF // ${count} HOSTILE INFANTRY DISMOUNTED`, 'warn');
-      }
+      if (count > 0) this.audio.radioBeep(true);
     }
 
     for (const shot of this.vehicles.drainEnemyShots()) {
@@ -2382,7 +1984,6 @@ class Game {
     if (inputFrame.perspectivePressed) {
       this.thirdPerson = !this.thirdPerson;
       this.audio.uiClick();
-      this.hud.toast(`CAMERA // ${this.thirdPerson ? 'THIRD PERSON' : 'FIRST PERSON'}`, 'info');
     }
     if (inputFrame.medicPressed) this.useMedkit();
     if (inputFrame.grenadePressed) this.throwGrenade();
@@ -2454,10 +2055,7 @@ class Game {
 
     if (inputFrame.commandPressed) {
       const seat = this.vehicles.toggleSeat();
-      if (seat) {
-        this.audio.uiClick();
-        this.hud.toast(`SEAT // ${seat}`, 'info');
-      }
+      if (seat) this.audio.uiClick();
     }
 
     const vehInput: VehicleInput = {

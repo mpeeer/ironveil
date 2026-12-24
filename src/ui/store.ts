@@ -2,7 +2,6 @@ import { useSyncExternalStore } from 'react';
 import type {
   AfterActionStats,
   HudSnapshot,
-  InteractionPrompt,
   MissionSnapshot,
   PauseReason,
   PlayerSettings,
@@ -11,52 +10,17 @@ import type { SquadMemberState, SquadOrder } from '../ai/SquadAI';
 import type { MapState } from './mapRenderer';
 import type { InventoryState } from './Inventory';
 
-export interface BriefingInfo {
-  title: string;
-  deployLabel: string;
-  primary: string;
-  exfil: string;
-  note: string;
-}
-
-export interface OperationCard {
-  id: string;
-  title: string;
-  summary: string;
-  objectives: string[];
-}
-
-export type MenuPanel = 'operations' | 'settings' | 'controls' | null;
+export type MenuPanel = 'settings' | 'controls' | null;
 export type ScreenName = 'start' | 'playing' | 'paused' | 'failed' | 'complete' | null;
-export type ToastTone = 'info' | 'success' | 'warn';
 
-export interface ToastItem {
-  id: number;
-  message: string;
-  tone: ToastTone;
-}
-
-export interface KillFeedItem {
-  id: number;
-  label: string;
-  headshot: boolean;
-}
-
-export interface HitMarkerEvent {
-  key: number;
-  headshot: boolean;
-  kill: boolean;
-}
-
+/**
+ * In-play state for the zero-HUD layer. Only the slim snapshot (read by the
+ * pause-screen objective block, the hurt vignette and the sniper optic) and the
+ * damage flash key are kept; there are no in-play HUD panels or feeds.
+ */
 export interface HudState {
   snapshot: HudSnapshot | null;
-  prompt: InteractionPrompt | null;
-  perf: { fps: number; tris: number; calls: number } | null;
-  showPerf: boolean;
-  hit: HitMarkerEvent;
   damageKey: number;
-  toasts: ToastItem[];
-  killFeed: KillFeedItem[];
 }
 
 export interface CompleteInfo {
@@ -69,8 +33,6 @@ export interface UiState {
   screen: ScreenName;
   hudVisible: boolean;
   panel: MenuPanel;
-  operations: OperationCard[];
-  briefing: BriefingInfo | null;
   settings: PlayerSettings | null;
   pauseReason: PauseReason;
   failedSnapshot: MissionSnapshot | null;
@@ -102,25 +64,15 @@ function createStore<T>(initial: T) {
   };
 }
 
-const debugMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debug');
-
 export const hudStore = createStore<HudState>({
   snapshot: null,
-  prompt: null,
-  perf: null,
-  showPerf: debugMode,
-  hit: { key: 0, headshot: false, kill: false },
   damageKey: 0,
-  toasts: [],
-  killFeed: [],
 });
 
 export const uiStore = createStore<UiState>({
   screen: null,
   hudVisible: false,
   panel: null,
-  operations: [],
-  briefing: null,
   settings: null,
   pauseReason: 'user',
   failedSnapshot: null,
@@ -148,7 +100,6 @@ export interface UiHandlers {
   onResume: () => void;
   onRestart: () => void;
   onMainMenu: () => void;
-  onSelectOperation: (id: string) => void;
   onSettingsChange: (settings: PlayerSettings) => void;
   onSquadOrder: (order: SquadOrder) => void;
 }
@@ -158,38 +109,15 @@ export const uiHandlers: UiHandlers = {
   onResume: () => {},
   onRestart: () => {},
   onMainMenu: () => {},
-  onSelectOperation: () => {},
   onSettingsChange: () => {},
   onSquadOrder: () => {},
 };
 
-let toastId = 0;
-let killId = 0;
-let hitKey = 0;
-
 export const uiActions = {
   // --- HUD transient feedback ------------------------------------------------
-  hitMarker(headshot = false, kill = false): void {
-    hitKey += 1;
-    const key = hitKey;
-    hudStore.set((prev) => ({ ...prev, hit: { key, headshot, kill } }));
-  },
+  /** Red edge flash when the player takes damage. */
   damageFlash(): void {
     hudStore.set((prev) => ({ ...prev, damageKey: prev.damageKey + 1 }));
-  },
-  toast(message: string, tone: ToastTone = 'info'): void {
-    const id = ++toastId;
-    hudStore.set((prev) => ({ ...prev, toasts: [...prev.toasts.slice(-3), { id, message, tone }] }));
-    window.setTimeout(() => {
-      hudStore.set((prev) => ({ ...prev, toasts: prev.toasts.filter((t) => t.id !== id) }));
-    }, 3400);
-  },
-  killFeed(label: string, headshot = false): void {
-    const id = ++killId;
-    hudStore.set((prev) => ({ ...prev, killFeed: [...prev.killFeed.slice(-3), { id, label, headshot }] }));
-    window.setTimeout(() => {
-      hudStore.set((prev) => ({ ...prev, killFeed: prev.killFeed.filter((k) => k.id !== id) }));
-    }, 4200);
   },
   // --- Menu panels -----------------------------------------------------------
   openPanel(panel: Exclude<MenuPanel, null>): void {
@@ -214,9 +142,5 @@ export const uiActions = {
   },
   mainMenu(): void {
     uiHandlers.onMainMenu();
-  },
-  selectOperation(id: string): void {
-    uiActions.closePanel();
-    uiHandlers.onSelectOperation(id);
   },
 };

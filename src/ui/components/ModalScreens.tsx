@@ -1,7 +1,7 @@
-import { Play, RotateCcw, Settings } from 'lucide-react';
+import { Gamepad2, Play, RotateCcw, Settings, Target } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
-import { uiActions, useUiState } from '../store';
+import { uiActions, useHudState, useUiState } from '../store';
 
 function formatTime(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
@@ -16,6 +16,8 @@ const KEY_STRIP: Array<{ keys: string[]; label: string }> = [
   { keys: ['R'], label: 'RELOAD' },
   { keys: ['B'], label: 'FIRE MODE' },
   { keys: ['G'], label: 'FRAG' },
+  { keys: ['E'], label: 'INTERACT' },
+  { keys: ['C', 'Z'], label: 'STANCE' },
   { keys: ['V'], label: 'VIEW' },
   { keys: ['F'], label: 'VEHICLE' },
   { keys: ['H'], label: 'MEDKIT' },
@@ -27,6 +29,9 @@ const KEY_STRIP: Array<{ keys: string[]; label: string }> = [
 
 export function PauseScreen() {
   const { pauseReason } = useUiState();
+  const objective = useHudState().snapshot;
+  const objectiveIndex = objective ? Math.min(objective.objectiveIndex + 1, Math.max(objective.objectiveTotal, 1)) : 0;
+  const objectiveTotal = objective ? Math.max(objective.objectiveTotal, 1) : 0;
   const copy =
     pauseReason === 'lock'
       ? 'Mouse released. Resume to take control again.'
@@ -43,6 +48,24 @@ export function PauseScreen() {
           PAUSED
         </h2>
         <p className="modal-copy">{copy}</p>
+
+        {objective && (
+          <div className="pause-objective" aria-label="Current objective">
+            <span className="tac-overline">
+              <Target />
+              <span className="accent">CURRENT OBJECTIVE</span>
+              <span className="pause-objective-index">
+                {String(objectiveIndex).padStart(2, '0')} / {String(objectiveTotal).padStart(2, '0')}
+              </span>
+            </span>
+            <b>{objective.objectiveTitle}</b>
+            <p>{objective.objectiveDetail}</p>
+            {objective.objectiveDistance !== null && (
+              <span className="pause-objective-dist">{Math.max(0, Math.round(objective.objectiveDistance))} M TO OBJECTIVE</span>
+            )}
+          </div>
+        )}
+
         <div className="modal-actions">
           <Button autoFocus className="menu-btn menu-btn-primary" onClick={() => uiActions.resume()}>
             <Play data-icon="inline-start" />
@@ -55,6 +78,10 @@ export function PauseScreen() {
           <Button variant="outline" className="menu-btn menu-btn-ghost" onClick={() => uiActions.openPanel('settings')}>
             <Settings data-icon="inline-start" />
             SETTINGS
+          </Button>
+          <Button variant="outline" className="menu-btn menu-btn-ghost" onClick={() => uiActions.openPanel('controls')}>
+            <Gamepad2 data-icon="inline-start" />
+            CONTROLS
           </Button>
           <Button variant="outline" className="menu-btn menu-btn-ghost" onClick={() => uiActions.mainMenu()}>
             MAIN MENU

@@ -137,7 +137,9 @@ export class MissionManager {
 
     finished.completed = true;
     if (finished.kind === 'interact' && finished.interactableId) {
-      this.environment.setInteractableEnabled(finished.interactableId, false);
+      const item = this.environment.getInteractable(finished.interactableId);
+      // Repeatable hardware (the generator power switch) stays usable after its objective.
+      if (!item?.repeatable) this.environment.setInteractableEnabled(finished.interactableId, false);
     }
 
     this.activeIndex++;

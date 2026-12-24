@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ChevronRight } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardFooter, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Kbd } from '@/components/ui/kbd';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
@@ -31,50 +30,6 @@ function PanelHeader({ overline, title }: { overline: string; title: string }) {
         {title}
       </h2>
     </>
-  );
-}
-
-export function OperationsPanel() {
-  const { operations } = useUiState();
-  useEscapeBack();
-  return (
-    <section className="screen screen-modal" role="dialog" aria-modal="true" aria-labelledby="panel-title">
-      <div className="modal-card is-wide">
-        <PanelHeader overline="DUSKWATCH VALLEY // MISSION SELECT" title="OPERATIONS" />
-        <div className="op-grid">
-          {operations.map((op, index) => (
-            <Card key={op.id} className="tac-card op-card" size="sm">
-              <CardHeader className="op-head p-0">
-                <span className="op-index">{String(index + 1).padStart(2, '0')}</span>
-                <CardTitle className="p-0">
-                  <h3>{op.title}</h3>
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="flex flex-col gap-2 p-0">
-                <CardDescription className="text-[14.5px] leading-[1.34] text-[var(--sand-dim)]">{op.summary}</CardDescription>
-                <ul>
-                  {op.objectives.map((line) => (
-                    <li key={line}>{line}</li>
-                  ))}
-                </ul>
-              </CardContent>
-              <CardFooter className="op-foot p-0">
-                <Button className="menu-btn menu-btn-primary op-start" onClick={() => uiActions.selectOperation(op.id)}>
-                  DEPLOY
-                  <ChevronRight data-icon="inline-end" />
-                </Button>
-              </CardFooter>
-            </Card>
-          ))}
-        </div>
-        <div className="modal-actions">
-          <Button variant="outline" className="menu-btn menu-btn-ghost" onClick={() => uiActions.closePanel()}>
-            <ArrowLeft data-icon="inline-start" />
-            BACK
-          </Button>
-        </div>
-      </div>
-    </section>
   );
 }
 
@@ -246,13 +201,13 @@ const CONTROL_ROWS: Array<{ keys: string[]; text: string }> = [
   { keys: ['Mouse'], text: 'Look and aim. On the tactical map the mouse moves the target cursor.' },
   { keys: ['LMB', 'RMB'], text: 'Fire / aim down sights. Gunner seat: fire the turret. On the map: LMB sets a waypoint.' },
   { keys: ['Shift', 'Space'], text: 'Sprint / jump. Space also climbs in the helicopter.' },
-  { keys: ['C', 'Z'], text: 'Crouch / go prone. Crouching and prone tighten spread; prone steadies the M249.' },
+  { keys: ['C', 'Z'], text: 'Crouch / go prone. Lowers noise and visual signature; tall grass hides only a crouched or prone operator. Crouching and prone also tighten spread; prone steadies the M249.' },
   { keys: ['R', 'B'], text: 'Reload / cycle fire mode. The MP5 also has a 3-round burst setting.' },
   { keys: ['1', '2', '3', '4', '5'], text: 'MK18 carbine, MP5 SMG, M249 support gun, M40 marksman rifle, M9 sidearm.' },
   { keys: ['V'], text: 'First-person / third-person camera. Aiming always uses the sights.' },
   { keys: ['G'], text: 'Throw a fragmentation grenade.' },
   { keys: ['H'], text: 'Use a medkit.' },
-  { keys: ['E'], text: 'Hold to interact with the generator, terminal or supply cache.' },
+  { keys: ['E'], text: 'Hold to interact with the generator, terminal or supply cache. The generator switch also cuts or restores station power: lit pad areas expose you, darkness conceals you.' },
   { keys: ['F'], text: 'Enter or exit the nearest vehicle. Land the helicopter before exiting.' },
   { keys: ['Q'], text: 'Squad orders on foot (then 1–4). In a vehicle: switch seat.' },
   { keys: ['Tab', 'M'], text: 'Tactical map: Tab opens on the player, M opens the full valley. Wheel or minus / plus zooms.' },

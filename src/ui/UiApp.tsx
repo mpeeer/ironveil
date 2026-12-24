@@ -1,6 +1,6 @@
 import { HudLayer } from './components/HudLayer';
 import { StartScreen } from './components/StartScreen';
-import { ControlsPanel, OperationsPanel, SettingsPanel } from './components/Panels';
+import { ControlsPanel, SettingsPanel } from './components/Panels';
 import { CompleteScreen, FailedScreen, PauseScreen } from './components/ModalScreens';
 import { CommandOverlay, InventoryOverlay, MapOverlay } from './components/Overlays';
 import { useUiState } from './store';
@@ -12,7 +12,7 @@ export function UiApp() {
   const screen = ui.screen;
   const mapOpen = ui.mapOpen;
   const overlayDim = ui.inventoryOpen || mapOpen;
-  const showHud = ui.hudVisible && (screen === 'playing' || screen === 'paused');
+  const showHud = ui.hudVisible && screen === 'playing';
 
   return (
     <>
@@ -23,7 +23,6 @@ export function UiApp() {
       {screen === 'failed' && panel === null && !overlayDim && <FailedScreen />}
       {screen === 'complete' && panel === null && !overlayDim && <CompleteScreen />}
 
-      {panel === 'operations' && <OperationsPanel />}
       {panel === 'settings' && <SettingsPanel />}
       {panel === 'controls' && <ControlsPanel />}
 

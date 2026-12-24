@@ -17,8 +17,6 @@ export enum Team {
 
 export type AlertLevel = 'idle' | 'suspicious' | 'alerted';
 
-export type ThreatLevel = 'clear' | 'suspicious' | 'combat';
-
 export type SurfaceKind =
   | 'terrain'
   | 'concrete'
@@ -162,7 +160,29 @@ export interface InteractableDefinition {
   radius: number;
   holdTime: number;
   enabled: boolean;
+  /** Keeps the interactable usable after its mission objective completes. */
+  repeatable?: boolean;
 }
+
+export type FoliageKind = 'bush' | 'wheat' | 'grass' | 'canopy' | 'net';
+
+/** A soft ground-plane concealment volume. None of these block movement or bullets. */
+export interface FoliageZone {
+  kind: FoliageKind;
+  x: number;
+  z: number;
+  r: number;
+}
+
+/** A powered lamp pool that exposes targets while the station generator runs. */
+export interface LightZone {
+  x: number;
+  y: number;
+  z: number;
+  r: number;
+}
+
+export type StealthLevel = 'hidden' | 'concealed' | 'exposed' | 'flash';
 
 export interface WorldLocations {
   insertion: Vector3Like;
@@ -225,34 +245,6 @@ export interface MissionSnapshot {
   revision: number;
 }
 
-export interface InteractionPrompt {
-  label: string;
-  hint: string;
-  progress: number;
-}
-
-export interface HudWeaponSnapshot {
-  name: string;
-  /** Role line such as 'ASSAULT CARBINE'. */
-  role: string;
-  caliber: string;
-  slotIndex: number;
-  slotCount: number;
-  magazineSize: number;
-  ammoInMag: number;
-  reserve: number;
-  fireMode: string;
-  reloading: boolean;
-  reloadProgress: number;
-  ads: boolean;
-  /** Current cone of fire in degrees, used to scale the reticle. */
-  spread: number;
-  /** 0..1 blend into the sniper scope overlay. */
-  scopeT: number;
-  /** Short slot labels such as ['1 MK18', '2 MP5', ...]. Empty for vehicle weapons. */
-  slotLabels: string[];
-}
-
 export interface HudVehicleSnapshot {
   name: string;
   kind: string;
@@ -266,36 +258,17 @@ export interface HudVehicleSnapshot {
   canExit: boolean;
 }
 
+/** Slim in-play snapshot: the zero-HUD layer reads these fields only. */
 export interface HudSnapshot {
   objectiveTitle: string;
   objectiveDetail: string;
   objectiveIndex: number;
   objectiveTotal: number;
   objectiveDistance: number | null;
-  /** Compass heading in degrees, clockwise from north. */
-  heading: number;
-  stance: Stance;
-  stamina: number;
-  sprinting: boolean;
-  elapsed: number;
   health: number;
   maxHealth: number;
-  medkits: number;
-  squadAlive: number;
-  squadTotal: number;
-  threat: ThreatLevel;
-  threatDetail: string;
-  weapon: HudWeaponSnapshot;
-  grenades: number;
-  maxGrenades: number;
-  /** Vehicle state while the player is inside a vehicle, otherwise null. */
-  vehicle: HudVehicleSnapshot | null;
-  /** Prompt such as 'M1151 LTV · F ENTER' when a usable vehicle is nearby, otherwise null. */
-  vehiclePrompt: string | null;
-  /** Show the aiming reticle (hidden while driving an unarmed seat or using the sniper scope). */
-  reticleVisible: boolean;
-  /** True while the sniper scope fills the view (diegetic optic overlay, not a HUD panel). */
-  scoped: boolean;
+  /** True while the player is seated in a vehicle. */
+  inVehicle: boolean;
   /** 0..1 scope overlay blend for the sniper rifle; 0 for all other weapons. */
   scopeT: number;
 }

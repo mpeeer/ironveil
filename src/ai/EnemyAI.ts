@@ -9,6 +9,7 @@ import {
   type SoundStimulus,
 } from './Perception';
 import { getGunAsset } from '../assets/AssetLibrary';
+import type { StealthSystem } from './Stealth';
 
 /** Shared world services the AI managers need. */
 export interface AIWorld {
@@ -17,6 +18,8 @@ export interface AIWorld {
   perception: PerceptionSystem;
   physics: Physics;
   heightAt: (x: number, z: number) => number;
+  /** Light, weather, foliage, stance and muzzle-flash sight modifiers. */
+  stealth: StealthSystem;
 }
 
 /** A living character as AI perception sees it. */
@@ -383,11 +386,6 @@ function turnYaw(current: number, target: number, dt: number, rate: number): num
   while (delta > Math.PI) delta -= Math.PI * 2;
   while (delta < -Math.PI) delta += Math.PI * 2;
   return current + delta * (1 - Math.exp(-rate * dt));
-}
-
-/** How easy a target is to see. Crouching and going prone break up the silhouette. */
-export function stanceVisibility(stance: Stance): number {
-  return stance === 'prone' ? 0.5 : stance === 'crouch' ? 0.72 : 1;
 }
 
 /**
@@ -765,6 +763,52 @@ export class EnemyManager {
   }
 
   /**
+   * Muzzle flash: hostiles near the shot who have line of sight and the flash in
+   * their view cone turn toward the shooter. Darkness and foliage do not hide a flash.
+   */
+  noticeMuzzleFlash(origin: Vector3Like, radius: number): void {
+    const flashPoint = { x: origin.x, y: origin.y + 1.0, z: origin.z };
+    for (const e of this.units) {
+      if (!e.alive) continue;
+      const dx = origin.x - e.feet.x;
+      const dz = origin.z - e.feet.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > radius) continue;
+
+      const fov = e.state === 'alerted' ? 152 : e.state === 'suspicious' ? 122 : 96;
+      const halfAngle = ((fov + 36) * Math.PI) / 360;
+      if (dist > 2.2) {
+        const dot = (dx * e.forward.x + dz * e.forward.z) / dist;
+        if (dot < Math.cos(halfAngle)) continue;
+      }
+      if (!this.world.perception.hasLineOfSight(this.eyeOf(e), flashPoint)) continue;
+
+      const jitterX = origin.x + (Math.random() - 0.5) * 2.4;
+      const jitterZ = origin.z + (Math.random() - 0.5) * 2.4;
+      const reported = { x: jitterX, y: this.world.heightAt(jitterX, jitterZ), z: jitterZ };
+
+      if (e.state === 'alerted') {
+        if (e.lastSeen > 0.7) {
+          e.lastKnown = reported;
+          e.lastSeen = 0.65;
+        }
+        continue;
+      }
+
+      e.investigate = reported;
+      e.scanTimer = 0;
+      const gained = 0.5 + 0.34 * (1 - Math.min(1, dist / radius));
+      e.awareness = Math.max(e.awareness, gained);
+      if (e.state === 'idle') {
+        e.state = 'suspicious';
+        e.path = [];
+        e.repathTimer = 0;
+      }
+      if (e.awareness >= 1) this.becomeAlerted(e, reported, true);
+    }
+  }
+
+  /**
    * Applies damage to one hostile. Returns whether the hit landed, killed, or was ignored.
    * A surviving target is alerted and calls nearby allies.
    */
@@ -916,11 +960,10 @@ export class EnemyManager {
       if (dist > 90 || dist > bestDist) continue;
       // Alerted line of sight ends short of the staging area so a firefight in
       // the valley does not turn into crossfire on a player still at spawn.
-      let range = e.state === 'alerted' ? 46 : e.state === 'suspicious' ? 44 : 36;
-      if (t.id === 'player') {
-        range *= stanceVisibility(t.stance);
-        if (t.sprinting) range *= 1.08;
-      }
+      // Darkness, weather, lamp light, stance, foliage and muzzle flashes scale
+      // the base range and how fast a sighting turns into recognition.
+      const baseRange = e.state === 'alerted' ? 46 : e.state === 'suspicious' ? 44 : 36;
+      const range = baseRange * this.world.stealth.sightMultiplier(t);
       const fov = e.state === 'alerted' ? 152 : e.state === 'suspicious' ? 122 : 96;
       if (!this.world.perception.canSee(eye, e.forward, t.eye, { fovDeg: fov, maxRange: range })) continue;
       best = t;
@@ -928,8 +971,8 @@ export class EnemyManager {
     }
 
     if (best) {
-      const vis = best.id === 'player' ? stanceVisibility(best.stance) : 1;
-      const reaction = e.state === 'alerted' ? 0.2 : (0.55 + bestDist / 70) * (vis < 0.8 ? 1.35 : 1);
+      const vis = Math.min(1, this.world.stealth.sightMultiplier(best));
+      const reaction = e.state === 'alerted' ? 0.2 : (0.55 + bestDist / 70) * (1 + (1 - vis) * 0.9);
       e.awareness = Math.min(1.05, e.awareness + dt / Math.max(0.18, reaction));
       e.targetId = best.id;
       e.lastKnown = { x: best.feet.x, y: best.feet.y, z: best.feet.z };

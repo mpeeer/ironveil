@@ -3,8 +3,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Physics } from '../core/Physics';
 import { getFloraGeometry, getProp, type PropAssetName } from '../assets/AssetLibrary';
 import type {
+  FoliageZone,
   InteractableDefinition,
   InteractableKind,
+  LightZone,
   PropKind,
   SurfaceKind,
   Vector3Like,
@@ -157,6 +159,7 @@ interface BoxSpec {
   castShadow?: boolean;
 }
 
+const NO_LIGHTS: readonly LightZone[] = [];
 const MARKER_AMBER = 0xffb454;
 const TERMINAL_GREEN = 0x58e39a;
 const TERMINAL_AMBER = 0xffb04a;
@@ -212,6 +215,10 @@ export class Environment {
   private readonly reserved: Array<{ x: number; z: number; r: number }> = [];
   private readonly props = new Map<string, WorldProp>();
   private readonly stationLights: THREE.PointLight[] = [];
+  /** Ground-plane concealment from bushes, wheat, tall grass, tree canopies and camo nets. */
+  private readonly foliageZones: FoliageZone[] = [];
+  /** Lamp pools that expose a target while the generator runs. */
+  private readonly lightZones: LightZone[] = [];
 
   private supplyLid!: THREE.Group;
   private radarDish: THREE.Group | null = null;
@@ -739,6 +746,7 @@ export class Environment {
         radius: 2.6,
         holdTime: 1.6,
         enabled: true,
+        repeatable: true,
       },
       {
         id: 'terminal',
@@ -815,6 +823,7 @@ export class Environment {
     light.position.set(x, baseY + 4.95, z);
     this.group.add(light);
     this.stationLights.push(light);
+    this.lightZones.push({ x, y: baseY + 4.95, z, r: 21 });
   }
 
   private buildSupplyCache(): void {
@@ -1398,6 +1407,7 @@ export class Environment {
     light.position.set(lamp.x, base + 5.6, lamp.z);
     this.group.add(light);
     this.stationLights.push(light);
+    this.lightZones.push({ x: lamp.x, y: base + 5.6, z: lamp.z, r: 20 });
     this.reserve(x, z, 2.7);
   }
 
@@ -1406,6 +1416,12 @@ export class Environment {
     g.name = 'camo-net';
     g.position.set(cx, baseY, cz);
     g.rotation.y = rotY;
+
+    // Three overlapping circles approximate the shaded rectangle under the net.
+    for (const ox of [-width * 0.3, 0, width * 0.3]) {
+      const p = rotatePoint(cx, cz, ox, 0, rotY);
+      this.foliageZones.push({ kind: 'net', x: p.x, z: p.z, r: depth * 0.5 });
+    }
 
     const h = 3.2;
     const hw = width * 0.5;
@@ -1607,7 +1623,7 @@ export class Environment {
     const dead: Array<{ x: number; z: number; s: number; rot: number; tint: number }> = [];
     const heroes: Array<{ x: number; z: number; s: number; rot: number }> = [];
 
-    const place = (list: Array<{ x: number; z: number; s: number; rot: number; tint: number }>, max: number, minS: number, maxS: number, densityCut: number, keepChance: number): void => {
+    const place = (list: Array<{ x: number; z: number; s: number; rot: number; tint: number }>, max: number, minS: number, maxS: number, densityCut: number, keepChance: number, canopy: boolean): void => {
       for (let tries = 0; tries < 3600 && list.length < max; tries++) {
         const x = (rnd() * 2 - 1) * 100;
         const z = (rnd() * 2 - 1) * 100;
@@ -1618,6 +1634,7 @@ export class Environment {
         const tint = rnd();
         list.push({ x, z, s, rot: rnd() * Math.PI * 2, tint });
         this.reserve(x, z, s * 1.15);
+        if (canopy) this.foliageZones.push({ kind: 'canopy', x, z, r: s * 0.95 });
         const base = this.heightAt(x, z);
         this.physics.createStaticCylinder(
           { x, y: base + 1.3 * s, z },
@@ -1628,8 +1645,8 @@ export class Environment {
       }
     };
 
-    place(pines, 10, 1.3, 2.1, 0.45, 0.25);
-    place(dead, 4, 1.2, 1.7, 0.44, 0.2);
+    place(pines, 10, 1.3, 2.1, 0.45, 0.25, true);
+    place(dead, 4, 1.2, 1.7, 0.44, 0.2, false);
 
     // Squad-kit hero trees closer to the play space; cheap and characterful.
     for (let tries = 0; tries < 1600 && heroes.length < 6; tries++) {
@@ -1641,6 +1658,7 @@ export class Environment {
       if (density < 0.46 && rnd() > 0.3) continue;
       heroes.push({ x, z, s, rot: rnd() * Math.PI * 2 });
       this.reserve(x, z, s * 1.35);
+      this.foliageZones.push({ kind: 'canopy', x, z, r: s * 1.75 });
       const base = this.heightAt(x, z);
       const holder = new THREE.Group();
       const model = getProp('prop_tree');
@@ -1752,14 +1770,16 @@ export class Environment {
       if (density < 0.45 && rnd() > 0.3) continue;
       grassShort.push({ x, z, s, rot: rnd() * Math.PI * 2, tint: rnd() });
     }
-    for (let tries = 0; tries < 1400 && grassTall.length < 10; tries++) {
-      const x = (rnd() * 2 - 1) * 88;
-      const z = (rnd() * 2 - 1) * 88;
+    // Tall grass is placed across the playable valley so low-profile concealment is findable.
+    for (let tries = 0; tries < 1800 && grassTall.length < 22; tries++) {
+      const x = (rnd() * 2 - 1) * 58;
+      const z = -44 + rnd() * 116;
       const s = 0.95 + rnd() * 0.5;
       if (this.isBlocked(x, z, s * 0.5)) continue;
       const density = fbm(x * 0.03 - 3.1, z * 0.03 + 5.8, seed + 91, 2);
       if (density < 0.5 && rnd() > 0.3) continue;
       grassTall.push({ x, z, s, rot: rnd() * Math.PI * 2, tint: rnd() });
+      this.foliageZones.push({ kind: 'grass', x, z, r: s * 1.15 });
     }
     this.addFlora('Grass_Short', grassShort, { name: 'asset-grass-short', doubleSided: true, castShadow: false, yOffset: -0.02, warmth: 0.18 });
     this.addFlora('Grass_2', grassTall, { name: 'asset-grass-tall', doubleSided: true, castShadow: false, yOffset: -0.02, warmth: 0.2 });
@@ -1773,7 +1793,7 @@ export class Environment {
       [24.0, 24.5, 4.6],
       [29.0, 26.0, 4.4],
     ];
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 55; i++) {
       const [cx, cz, rad] = wheatClusters[i % wheatClusters.length];
       for (let tries = 0; tries < 10; tries++) {
         const ang = rnd() * Math.PI * 2;
@@ -1781,9 +1801,12 @@ export class Environment {
         const x = cx + Math.cos(ang) * d;
         const z = cz + Math.sin(ang) * d;
         if (this.isBlocked(x, z, 0.3)) continue;
-        wheat.push({ x, z, s: 0.9 + rnd() * 0.35, rot: rnd() * Math.PI * 2, tint: rnd() });
+        wheat.push({ x, z, s: 0.95 + rnd() * 0.35, rot: rnd() * Math.PI * 2, tint: rnd() });
         break;
       }
+    }
+    for (const [cx, cz, rad] of wheatClusters) {
+      this.foliageZones.push({ kind: 'wheat', x: cx, z: cz, r: rad * 0.86 });
     }
     this.addFlora('Wheat', wheat, { name: 'asset-wheat', doubleSided: true, castShadow: false, yOffset: -0.02, warmth: 0.15 });
 
@@ -1796,6 +1819,7 @@ export class Environment {
       if (this.isBlocked(x, z, s * 1.05)) continue;
       bushes.push({ x, z, s, rot: rnd() * Math.PI * 2, tint: rnd() });
       this.reserve(x, z, s * 0.6);
+      this.foliageZones.push({ kind: 'bush', x, z, r: s * 1.15 });
     }
     this.addFlora('Bush_2', bushes, { name: 'asset-bushes', yOffset: -0.03, warmth: 0.05 });
 
@@ -1985,6 +2009,21 @@ export class Environment {
   // Interaction, damage and reset hooks
   // -------------------------------------------------------------------------
 
+  /** True while the station generator is running and the floodlights are live. */
+  get isPowered(): boolean {
+    return this.generatorOn;
+  }
+
+  /** Static concealment volumes built with the flora, trees and camo nets. */
+  getFoliageZones(): readonly FoliageZone[] {
+    return this.foliageZones;
+  }
+
+  /** Lamp pools that currently expose targets; empty while the generator is off. */
+  getPoweredLightZones(): readonly LightZone[] {
+    return this.generatorOn ? this.lightZones : NO_LIGHTS;
+  }
+
   getInteractable(id: string): InteractableDefinition | undefined {
     return this.interactables.find((item) => item.id === id);
   }
@@ -2006,9 +2045,12 @@ export class Environment {
 
     switch (item.kind as InteractableKind) {
       case 'generator':
-        this.generatorOn = true;
+        // The generator doubles as a stealth switch: cutting power kills the lights.
+        this.generatorOn = !this.generatorOn;
+        this.refreshGeneratorInteractable();
         return true;
       case 'terminal':
+        if (!this.generatorOn) return false;
         this.relayOnline = true;
         return true;
       case 'supply':
@@ -2016,6 +2058,18 @@ export class Environment {
         return true;
       default:
         return false;
+    }
+  }
+
+  private refreshGeneratorInteractable(): void {
+    const item = this.getInteractable('generator');
+    if (!item) return;
+    if (this.generatorOn) {
+      item.label = 'Cut station power';
+      item.hint = 'Hold to kill the station lights.';
+    } else {
+      item.label = 'Start generator';
+      item.hint = 'Hold to bring station power online.';
     }
   }
 
@@ -2077,6 +2131,7 @@ export class Environment {
     for (const item of this.interactables) {
       item.enabled = item.kind === 'generator' || item.kind === 'supply';
     }
+    this.refreshGeneratorInteractable();
     for (const light of this.stationLights) light.intensity = 0;
   }
 }
