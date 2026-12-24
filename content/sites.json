@@ -1,0 +1,122 @@
+{
+  "sites": [
+    { "id": "site_home", "kind": "depot", "name": "Duskwatch Base", "sector": "duskwatch:home", "nodeId": "depot_home", "pos": [0, 50], "pos3": [0, 0, 56] },
+    { "id": "site_town_1", "kind": "town", "name": "Valley Town", "sector": "duskwatch:home", "nodeId": "town_1", "pos": [-40, 44], "pos3": [-40, 0, 44] },
+    { "id": "site_fob_a", "kind": "fob_site", "name": "FOB Site A", "sector": "duskwatch:home", "pos": [-20, 30], "pos3": [-20, 0, 30] },
+    { "id": "site_k7", "kind": "station", "name": "Relay Station K-7", "sector": "duskwatch:k7", "nodeId": "depot_k7", "pos": [0, -14], "pos3": [0, 0, -14] },
+    { "id": "site_helipad", "kind": "helipad", "name": "K-7 Helipad", "sector": "duskwatch:k7", "pos": [-26, -6], "pos3": [-26, 0, -6] },
+    { "id": "site_cache_1", "kind": "cache", "name": "Supply Cache", "sector": "duskwatch:north_road", "nodeId": "cache_1", "pos": [15.5, 8.5], "pos3": [15.5, 0, 8.5] },
+    { "id": "site_source_1", "kind": "source", "name": "Fuel Dump", "sector": "duskwatch:north_road", "nodeId": "source_fuel", "pos": [13, 1], "pos3": [13, 0, 1] }
+  ],
+  "nodes": [
+    {
+      "id": "depot_home",
+      "kind": "depot",
+      "name": "Duskwatch Base Depot",
+      "sector": "duskwatch:home",
+      "owner": "halcyon",
+      "pos": [0, 56],
+      "capacity": { "fuel": 400, "ammo": 400, "meds": 200, "parts": 200, "replacements": 20 },
+      "stock": { "fuel": 300, "ammo": 320, "meds": 120, "parts": 160, "replacements": 10 },
+      "productionPerHour": { "fuel": 0, "ammo": 0, "meds": 0, "parts": 0, "replacements": 0 },
+      "consumptionPerHour": { "fuel": 0.5, "ammo": 0.5, "meds": 0.2, "parts": 0.1, "replacements": 0 },
+      "routes": ["route_valley"],
+      "operational": true,
+      "captureValue": 0.5
+    },
+    {
+      "id": "depot_k7",
+      "kind": "depot",
+      "name": "K-7 Relay Depot",
+      "sector": "duskwatch:k7",
+      "owner": "cinder",
+      "pos": [0, -14],
+      "capacity": { "fuel": 400, "ammo": 300, "meds": 150, "parts": 100, "replacements": 20 },
+      "stock": { "fuel": 400, "ammo": 300, "meds": 80, "parts": 30, "replacements": 8 },
+      "productionPerHour": { "fuel": 0, "ammo": 0, "meds": 0, "parts": 0, "replacements": 0 },
+      "consumptionPerHour": { "fuel": 1.5, "ammo": 0, "meds": 0.4, "parts": 0.2, "replacements": 0 },
+      "routes": ["route_valley"],
+      "operational": true,
+      "captureValue": 0.35
+    },
+    {
+      "id": "source_fuel",
+      "kind": "source",
+      "name": "Valley Fuel Dump",
+      "sector": "duskwatch:north_road",
+      "owner": "cinder",
+      "pos": [13, 1],
+      "capacity": { "fuel": 200, "ammo": 0, "meds": 0, "parts": 0, "replacements": 0 },
+      "stock": { "fuel": 80, "ammo": 0, "meds": 0, "parts": 0, "replacements": 0 },
+      "productionPerHour": { "fuel": 6, "ammo": 0, "meds": 0, "parts": 0, "replacements": 0 },
+      "consumptionPerHour": { "fuel": 0, "ammo": 0, "meds": 0, "parts": 0, "replacements": 0 },
+      "routes": ["route_valley"],
+      "operational": true,
+      "captureValue": 0.2
+    },
+    {
+      "id": "town_1",
+      "kind": "town",
+      "name": "Valley Town",
+      "sector": "duskwatch:home",
+      "owner": "neutral",
+      "pos": [-40, 44],
+      "capacity": { "fuel": 200, "ammo": 200, "meds": 150, "parts": 100, "replacements": 6 },
+      "stock": { "fuel": 20, "ammo": 20, "meds": 25, "parts": 15, "replacements": 4 },
+      "productionPerHour": { "fuel": 0, "ammo": 0, "meds": 0, "parts": 0, "replacements": 1 },
+      "consumptionPerHour": { "fuel": 0.2, "ammo": 0, "meds": 0.1, "parts": 0, "replacements": 0 },
+      "routes": ["route_valley"],
+      "operational": true,
+      "captureValue": 0.15
+    },
+    {
+      "id": "cache_1",
+      "kind": "cache",
+      "name": "Valley Supply Cache",
+      "sector": "duskwatch:north_road",
+      "owner": "neutral",
+      "pos": [15.5, 8.5],
+      "capacity": { "fuel": 20, "ammo": 60, "meds": 20, "parts": 10, "replacements": 0 },
+      "stock": { "fuel": 10, "ammo": 60, "meds": 20, "parts": 10, "replacements": 0 },
+      "productionPerHour": { "fuel": 0, "ammo": 0, "meds": 0, "parts": 0, "replacements": 0 },
+      "consumptionPerHour": { "fuel": 0, "ammo": 0, "meds": 0, "parts": 0, "replacements": 0 },
+      "routes": [],
+      "operational": true,
+      "captureValue": 0.05
+    }
+  ],
+  "fob": {
+    "siteId": "site_fob_a",
+    "siteRadiusM": 7,
+    "node": {
+      "id": "fob_alpha",
+      "kind": "fob",
+      "name": "FOB Alpha",
+      "sector": "duskwatch:home",
+      "owner": "halcyon",
+      "pos": [-20, 30],
+      "capacity": { "fuel": 120, "ammo": 120, "meds": 80, "parts": 120, "replacements": 0 },
+      "stock": { "fuel": 0, "ammo": 0, "meds": 0, "parts": 0, "replacements": 0 },
+      "productionPerHour": { "fuel": 0, "ammo": 0, "meds": 0, "parts": 0, "replacements": 0 },
+      "consumptionPerHour": { "fuel": 0, "ammo": 0, "meds": 0, "parts": 0, "replacements": 0 },
+      "routes": ["route_home_fob"],
+      "operational": true,
+      "captureValue": 0.2
+    },
+    "upkeepPerHourPerModule": { "fuel": 0.25, "meds": 0.1 },
+    "repairCost": { "parts": 15 },
+    "repairSec": 30,
+    "raidDamage": 0.35,
+    "offlineHealth": 0.3
+  },
+  "fobModules": [
+    { "id": "survey", "name": "Survey stake", "cost": {}, "buildSec": 0, "effect": "marks site" },
+    { "id": "helipad", "name": "Helipad", "cost": { "parts": 30, "fuel": 10 }, "buildSec": 60, "effect": "air resupply" },
+    { "id": "supply_cache", "name": "Supply cache", "cost": { "parts": 15 }, "buildSec": 45, "effect": "local restock" },
+    { "id": "radio_mast", "name": "Radio mast", "cost": { "parts": 20, "fuel": 15 }, "buildSec": 40, "effect": "comms relay" },
+    { "id": "armory", "name": "Armory", "cost": { "parts": 40, "ammo": 20 }, "buildSec": 90, "effect": "ammo resupply" },
+    { "id": "aid_station", "name": "Aid station", "cost": { "parts": 25, "meds": 20 }, "buildSec": 75, "effect": "triage" },
+    { "id": "fuel_tank", "name": "Fuel tank", "cost": { "parts": 30 }, "buildSec": 60, "effect": "fuel storage" },
+    { "id": "barracks", "name": "Barracks", "cost": { "parts": 35, "meds": 10 }, "buildSec": 90, "effect": "squad cap" }
+  ]
+}

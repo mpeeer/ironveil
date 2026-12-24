@@ -1,0 +1,106 @@
+{
+  "board": {
+    "maxOffered": 3,
+    "offerHours": 8,
+    "cooldownHours": 4,
+    "replaceHours": 0.5
+  },
+  "templates": [
+    {
+      "id": "recon_k7",
+      "kind": "recon_sector",
+      "issuer": "halcyon",
+      "title": "Recon Relay Station K-7",
+      "brief": "Move into the Relay Station K-7 sector and build Halcyon intel to 40. Aiming with your optic speeds the report.",
+      "weight": 12,
+      "target": { "sector": "duskwatch:k7" },
+      "requirements": { "minIntel": 0, "intelTarget": 40 },
+      "windowHours": [10, 24],
+      "rewards": {
+        "supply": { "ammo": 40 },
+        "standing": { "halcyon": 3 },
+        "loyalty": [{ "sector": "duskwatch:home", "delta": 2 }]
+      },
+      "consequences": {
+        "complete": [],
+        "fail": [{ "type": "loyalty", "sector": "duskwatch:home", "delta": -2 }]
+      }
+    },
+    {
+      "id": "ambush_k7_convoy",
+      "kind": "ambush_convoy",
+      "issuer": "halcyon",
+      "title": "Interdict K-7 Convoy",
+      "brief": "Recon Relay Station K-7 to intel 40, then destroy the Cinder fuel convoy on the K-7 to Valley Town route. Deny at least 50% of its cargo.",
+      "weight": 14,
+      "target": {
+        "templateId": "cinder_town_run",
+        "owner": "cinder",
+        "sector": "duskwatch:k7",
+        "originNode": "depot_k7",
+        "destinationNode": "town_1"
+      },
+      "requirements": { "minIntel": 40, "convoyExists": true },
+      "winCondition": { "cargoDeniedPct": 50 },
+      "windowHours": [8, 16],
+      "rewards": {
+        "supply": { "fuel": 40, "ammo": 60 },
+        "standing": { "halcyon": 5 },
+        "loyalty": [{ "sector": "duskwatch:home", "delta": 3 }]
+      },
+      "consequences": {
+        "complete": [
+          { "type": "faction.order", "faction": "cinder", "order": "reinforce", "target": "target_sector", "priority": 0.9, "reason": "convoy_ambushed" }
+        ],
+        "fail": [{ "type": "loyalty", "sector": "duskwatch:home", "delta": -6 }]
+      }
+    },
+    {
+      "id": "resupply_town",
+      "kind": "resupply_run",
+      "issuer": "halcyon",
+      "title": "Resupply Valley Town",
+      "brief": "Move a Halcyon resupply convoy from Duskwatch Base to Valley Town. Keep the road clear until it arrives.",
+      "weight": 9,
+      "target": {
+        "convoyTemplateId": "halcyon_town_run",
+        "owner": "halcyon",
+        "originNode": "depot_home",
+        "destinationNode": "town_1",
+        "sector": "duskwatch:home"
+      },
+      "requirements": { "minIntel": 15, "convoyExists": true },
+      "winCondition": { "cargoDeliveredPct": 50 },
+      "windowHours": [6, 18],
+      "rewards": {
+        "supply": { "meds": 20 },
+        "standing": { "halcyon": 3 },
+        "loyalty": [{ "sector": "duskwatch:home", "delta": 4 }]
+      },
+      "consequences": {
+        "complete": [],
+        "fail": [{ "type": "loyalty", "sector": "duskwatch:home", "delta": -4 }]
+      }
+    },
+    {
+      "id": "defend_home",
+      "kind": "defend_fob",
+      "issuer": "halcyon",
+      "title": "Defend Duskwatch Base",
+      "brief": "Hold Duskwatch Base against a Cinder raid. Break the attack on the FOB area.",
+      "weight": 10,
+      "target": { "sector": "duskwatch:home", "fob": true },
+      "requirements": { "minIntel": 20, "fobExists": true },
+      "windowHours": [4, 10],
+      "rewards": {
+        "supply": { "ammo": 50, "fuel": 20 },
+        "standing": { "halcyon": 4 },
+        "loyalty": [{ "sector": "duskwatch:home", "delta": 5 }]
+      },
+      "consequences": {
+        "complete": [],
+        "fail": [{ "type": "loyalty", "sector": "duskwatch:home", "delta": -8 }]
+      }
+    }
+  ]
+}

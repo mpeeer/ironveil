@@ -7,6 +7,7 @@ import type {
   PlayerSettings,
 } from '../types';
 import type { SquadMemberState, SquadOrder } from '../ai/SquadAI';
+import type { FlankSide } from '../combat/SquadCommands';
 import type { MapState } from './mapRenderer';
 import type { InventoryState } from './Inventory';
 
@@ -44,6 +45,7 @@ export interface UiState {
   commandOrder: SquadOrder | null;
   mapOpen: boolean;
   mapState: MapState | null;
+  saveStatus: string;
 }
 
 function createStore<T>(initial: T) {
@@ -84,6 +86,7 @@ export const uiStore = createStore<UiState>({
   commandOrder: null,
   mapOpen: false,
   mapState: null,
+  saveStatus: '',
 });
 
 export function useHudState(): HudState {
@@ -101,7 +104,8 @@ export interface UiHandlers {
   onRestart: () => void;
   onMainMenu: () => void;
   onSettingsChange: (settings: PlayerSettings) => void;
-  onSquadOrder: (order: SquadOrder) => void;
+  onSquadOrder: (order: SquadOrder, option?: { side?: FlankSide }) => void;
+  onSave: () => void;
 }
 
 export const uiHandlers: UiHandlers = {
@@ -111,6 +115,7 @@ export const uiHandlers: UiHandlers = {
   onMainMenu: () => {},
   onSettingsChange: () => {},
   onSquadOrder: () => {},
+  onSave: () => {},
 };
 
 export const uiActions = {
@@ -136,6 +141,9 @@ export const uiActions = {
   },
   resume(): void {
     uiHandlers.onResume();
+  },
+  saveGame(): void {
+    uiHandlers.onSave();
   },
   restart(): void {
     uiHandlers.onRestart();

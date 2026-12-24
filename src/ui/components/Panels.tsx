@@ -207,13 +207,15 @@ const CONTROL_ROWS: Array<{ keys: string[]; text: string }> = [
   { keys: ['V'], text: 'First-person / third-person camera. Aiming always uses the sights.' },
   { keys: ['G'], text: 'Throw a fragmentation grenade.' },
   { keys: ['H'], text: 'Use a medkit.' },
-  { keys: ['E'], text: 'Hold to interact with the generator, terminal or supply cache. The generator switch also cuts or restores station power: lit pad areas expose you, darkness conceals you.' },
+  { keys: ['E'], text: 'Hold to interact with the generator, terminal or supply cache. Hold at FOB Site A to survey, build modules and repair (progress ticks, a dry click means the stock is short). The generator switch also cuts or restores station power: lit pad areas expose you, darkness conceals you.' },
   { keys: ['F'], text: 'Enter or exit the nearest vehicle. Land the helicopter before exiting.' },
-  { keys: ['Q'], text: 'Squad orders on foot (then 1–4). In a vehicle: switch seat.' },
+  { keys: ['Q'], text: 'Squad orders on foot (then 1–9: follow, hold, move, engage, assault, suppress, flank left, flank right, treat). In a vehicle: switch seat.' },
   { keys: ['Tab', 'M'], text: 'Tactical map: Tab opens on the player, M opens the full valley. Wheel or minus / plus zooms.' },
   { keys: ['T'], text: 'Task a Viper 1 gun run on the map cursor, or re-task the waypoint outside the map. Stay 22 m clear.' },
   { keys: ['I'], text: 'Inventory: switch weapons with 1–5, check ammunition, medical supplies and grenades.' },
-  { keys: ['Esc'], text: 'Pause menu: resume, restart, settings, main menu.' },
+  { keys: ['J'], text: 'Contract board: accept an offer with 1–4. J closes the board.' },
+  { keys: ['L'], text: 'Field journal: events, sector summary and standing. L closes the journal.' },
+  { keys: ['Esc'], text: 'Pause menu: current objective, save, resume, restart, settings, controls, main menu.' },
 ];
 
 export function ControlsPanel() {

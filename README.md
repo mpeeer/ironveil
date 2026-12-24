@@ -1,8 +1,12 @@
-# IRONVEIL — Tactical Milsim (UI and Weapon Rework Build 0.7)
+# IRONVEIL — Tactical Milsim (UI and Weapon Rework Build 0.7 + Campaign Layer M0–M5)
 
 A lightweight, single-player 3D tactical military sandbox for the browser, inspired by Arma 3 and built with a stylized faceted low-poly look. Terrain, structures, cover, vehicles, aircraft and sound are generated in code; weapons, trees, rocks, ground cover and field props come from CC0 low-poly asset packs (see **Assets and credits**).
 
-This build is a **zero-HUD tactical shooter** with a **stealth detection** layer: the main menu is a single **PLAY** button with no scenario picker, and in play the screen shows only the world, the weapon viewmodel, the sniper scope overlay and a red damage vignette. Menus, overlays and pause/after-action screens run in **React 19 + Tailwind CSS v4 + shadcn/ui** with a dusk-tactical style, and the **weapon system** has new procedural first-person models, distinct handling per weapon, staged reloads, ejected casings, muzzle smoke and new per-weapon audio. The tactical rework underneath stays: CC0 flora and props for a dusk valley, and **fireteam AI** that fights with **bounding overwatch, flanking bounds and base-of-fire suppression**. Enemy sight now depends on darkness, weather, stance, foliage and powered station lights; gunshots and muzzle flashes expose the shooter. The combined-arms roster is unchanged: close air support (Viper 1), five weapon classes and grenades, first/third-person cameras, drivable vehicles (including a tank and helicopter), a day/night cycle with weather, and one operation, Valley Relay.
+This build is a **zero-HUD tactical shooter** with a **stealth detection** layer: the main menu is a single **PLAY** button with no scenario picker, and in play the screen shows only the world, the weapon viewmodel, the sniper scope overlay, a red damage vignette and a dark edge tint under suppressive fire. Menus, overlays and pause/after-action screens run in **React 19 + Tailwind CSS v4 + shadcn/ui** with a dusk-tactical style, and the **weapon system** has new procedural first-person models, distinct handling per weapon, staged reloads, ejected casings, muzzle smoke and new per-weapon audio. The tactical rework underneath stays: CC0 flora and props for a dusk valley, and **fireteam AI** that fights with **bounding overwatch, flanking bounds and base-of-fire suppression**. Enemy sight now depends on darkness, weather, stance, foliage and powered station lights; gunshots and muzzle flashes expose the shooter. The combined-arms roster is unchanged: close air support (Viper 1), five weapon classes and grenades, first/third-person cameras, drivable vehicles (including a tank and helicopter), a day/night cycle with weather, and one operation, Valley Relay.
+
+This build also carries the **open-world campaign layer (M0–M5)** from `docs/`: three logical sectors with streaming tiers, local save (version 5 schema with migration from v1–v4, about 10 KB per save), the supply chain with live route convoys, tactical combat rules (wounds and triage, suppression, stamina and load, radio comms, squad orders assault / suppress / flank / treat), the campaign director, intel, loyalty and the contract board (`J`), the FOB survey / build / upkeep / raid loop at FOB Site A, the field journal (`L`), the hardened convoy reroute after an ambush, and Live vs Abstract battle calibration (`battleK` 68.56 in `content/campaign.json`). Campaign events (radio traffic, consequences, contracts, FOB and sector changes) are written to the field journal and never drawn on screen, so play stays zero-HUD. Suppression adds a screen-edge dark tint (a visual effect like the hurt vignette).
+
+Campaign controls and notes: `J` opens the contract board and digits `1`–`4` accept an offer. `L` opens the field journal. Hold `E` at FOB Site A (grid D3) to survey, build modules and repair: in zero-HUD a hold tick marks progress and a dry click means the site stock is short; each result goes to the field journal. On the tactical map, supply nodes show from intel 20, enemy garrison from intel 40, stock from intel 60 and hostile convoys from intel 40. The pause menu has **SAVE GAME**; the game also autosaves. **PLAY** on the start screen resumes the saved run when a valid save exists and starts a fresh run otherwise. Debug helpers: `__IRONVEIL__.simulateBattle(attacker?, defender?, options?)` compares Live and Abstract battle casualties, and `__IRONVEIL__.perf` / `perfReset()` show frame timers; `debugState()` returns the full campaign state.
 
 ## Run it
 
@@ -57,14 +61,14 @@ Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operati
   - Every vehicle has health, terrain-following or flight tilt, engine or rotor audio, grayscale-on-destruction wrecks, dust trails, and markers on the tactical map.
 - **Close air support (`T`):** two Viper 1 A-10 gun runs per operation. Open the tactical map, move the cursor to a hostile, convoy or strongpoint, and press `T`. A jet makes a fixed strafing pass with cannon tracers, explosions, area damage and audio. Target range is 22–165 m, a 36 s rearm cooldown starts when the run is tasked (about 31 s between sorties), and targets within 22 m of you are rejected. When the cursor is on or beside a hostile vehicle, the run tracks it; hull damage is limited to hostile vehicles. Outside the map, `T` re-tasks the current waypoint. The map side panel shows sorties, cooldown and run status; narrow screens show a compact CAS strip instead.
 - **Stealth and detection:** hostile sight range scales with daylight, weather (haze/overcast), stance and concealment. Darkness is strongest at night; overcast cloud also dims light and thickens fog. Crouching (`C`) and going prone (`Z`) shrink the silhouette, bushes and wheat hide a standing operator, tall grass hides only a crouched or prone one, tree canopies give partial concealment and camo nets hide anyone underneath. There is no stealth readout on screen; watch the light, the weather, your stance and the cover you stand in. Footsteps still make noise by stance. Gunshots are heard as before and a muzzle flash briefly cancels darkness and foliage concealment while lighting nearby ground; hostiles in line of sight turn toward the flash and search the spot. The station generator toggles power: running it lights the two floodlights and two tower searchlights, exposing anyone inside their pools near the pad; hold `E` again to cut the lights and reopen a dark route (the relay terminal needs power).
-- **Hostile AI (10 soldiers in two fireteams)** and **Bravo squad (3 soldiers)** with cover, radio call-outs and bursts. Hostiles carry the asset carbine and fight with **bounding overwatch**: the element that spots the contact becomes the base of fire (takes cover and suppresses, with longer bursts and lower accuracy), while the other element bounds in pairs to flank cover off the contact's shoulder. Bounds zig-zag to alternate sides and close the range; roles swap when a bound is set or its timer runs out. Freshly alerted troops relay the contact one hop to their neighbours, and when sight is lost the teams keep pressing the last known position before searching and standing down. Bravo's **engage** order runs the same idea on a smaller scale: one member is the base of fire while the others bound to flank cover, and the base role rotates. Follow / hold / move / engage orders are issued with `Q` (the Move order uses your map waypoint when one is set). The road convoy (armed LTV and truck) patrols the valley road north of the staging camp. Alerted lookouts have a 46 m base sight range (modified by darkness, weather, stance, foliage and muzzle flashes), shorter than the distance from the garrison to the insertion point, so a firefight in the valley does not become crossfire on the staging area.
+- **Hostile AI (10 soldiers in two fireteams)** and **Bravo squad (3 soldiers)** with cover, radio call-outs and bursts. Hostiles carry the asset carbine and fight with **bounding overwatch**: the element that spots the contact becomes the base of fire (takes cover and suppresses, with longer bursts and lower accuracy), while the other element bounds in pairs to flank cover off the contact's shoulder. Bounds zig-zag to alternate sides and close the range; roles swap when a bound is set or its timer runs out. Freshly alerted troops relay the contact one hop to their neighbours, and when sight is lost the teams keep pressing the last known position before searching and standing down. Bravo's **engage** order runs the same idea on a smaller scale: one member is the base of fire while the others bound to flank cover, and the base role rotates. Follow / hold / move / engage orders are issued with `Q`; the campaign orders assault, suppress, flank left, flank right and treat join them (`Q` then `1`–`9`; the Move order uses your map waypoint when one is set). The road convoy (armed LTV and truck) patrols the valley road north of the staging camp. Alerted lookouts have a 46 m base sight range (modified by darkness, weather, stance, foliage and muzzle flashes), shorter than the distance from the garrison to the insertion point, so a firefight in the valley does not become crossfire on the staging area.
 - **Tactical map (`Tab` local / `M` overview):** overhead map with relief, grid references, objective route, player, squad, last-known hostiles, vehicles, waypoint, cursor, close-air-support tasking and a force-status side panel. `-`/`+` or the wheel zooms. Left mouse places a waypoint; `T` tasks air support at the cursor. The simulation pauses while the map is open.
 - **Inventory (`I`):** lists all five weapon slots with magazine and reserve ammo, plus grenades, medkits, health and current vehicle. Keys `1`–`5` switch weapons while it is open.
 - **Valley Relay (the operation):** reach Relay Station K-7, start the station generator, bring the relay online at the terminal, then exfiltrate to the west ridge pickup. `PLAY` on the main menu starts it. The active objective is marked in the world, and its text is on the pause screen (`Esc`) and the tactical map. There is no operation or scenario picker.
-- **Main menu and pause menu:** the main menu is the title and one **PLAY** button. Pause (`Esc`) shows the current objective and has Resume, Restart, Settings, Controls and Main Menu, plus a strip of key reminders. Every listed button performs its action.
+- **Main menu and pause menu:** the main menu is the title and one **PLAY** button. **PLAY** resumes the saved run when a valid save exists and starts a fresh run otherwise. Pause (`Esc`) shows the current objective and has Resume, Save Game, Restart, Settings, Controls and Main Menu, a save status line and a strip of key reminders. The game also autosaves, and a finished run (complete or failed) clears the save slot, so the next PLAY starts fresh.
 - **Settings** (saved in `localStorage`): mouse sensitivity, field of view, invert Y, master volume, sun shadows on/off, render scale 0.5–1.0. Changes apply immediately.
 - **Day/night cycle and weather:** a full 24-hour day lasts 24 real minutes (`DAY_SECONDS` in `main.ts`). Sun position, sky colours, fog, light intensity and exposure blend through sunrise, day, sunset and night. Stars fade in at night. Weather cycles between clear, hazy and overcast, changing fog density, light and enemy sight range.
-- **Zero-HUD play and menus (React + Tailwind CSS v4 + shadcn/ui):** in play there is no HUD: no objective plate, compass, clock, crosshair, vitals, stealth row, weapon block, vehicle block, interaction prompt, hit marker, kill feed or toast. The screen shows only the 3D world, the weapon viewmodel, the sniper scope overlay (M40) and a red damage vignette that pulses at the edges when hit and stays on below 34% health. Information lives in world markers, the tactical map (`Tab`), the inventory (`I`), squad orders (`Q`), the pause screen (current objective, keys) and the after-action report. The main menu is a title screen with one PLAY button; settings, controls, pause and after-action screens, inventory, squad orders and the tactical map are built from shadcn/ui components (`Button`, `Card`, `Badge`, `Progress`, `Tabs`, `Slider`, `Switch`, `Kbd`, `Separator`) over a shared dark dusk-tactical theme. The Three.js engine and gameplay logic stay in plain TypeScript; React reads two small external stores through `useSyncExternalStore`.
+- **Zero-HUD play and menus (React + Tailwind CSS v4 + shadcn/ui):** in play there is no HUD: no objective plate, compass, clock, crosshair, vitals, stealth row, weapon block, vehicle block, interaction prompt, hit marker, kill feed or toast. The screen shows only the 3D world, the weapon viewmodel, the sniper scope overlay (M40), a red damage vignette that pulses at the edges when hit and stays on below 34% health, and a dark edge tint that fades in under suppressive fire (no meter). Information lives in world markers, the tactical map (`Tab`), the inventory (`I`), squad orders (`Q`), the pause screen (current objective, keys) and the after-action report. The main menu is a title screen with one PLAY button; settings, controls, pause and after-action screens, inventory, squad orders and the tactical map are built from shadcn/ui components (`Button`, `Card`, `Badge`, `Progress`, `Tabs`, `Slider`, `Switch`, `Kbd`, `Separator`) over a shared dark dusk-tactical theme. The Three.js engine and gameplay logic stay in plain TypeScript; React reads two small external stores through `useSyncExternalStore`.
 - **Audio:** synthesized footsteps, gunfire, turret and cannon fire, reloads, impacts, explosions, radio cues, wind, engine and rotor loops, panned world gunfire.
 
 ## Controls
@@ -83,14 +87,16 @@ Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operati
 | `1`–`5` | Carbine, SMG, LMG, marksman rifle, sidearm |
 | `G` | Throw a grenade |
 | `V` | First-person / third-person camera |
-| `E` (hold) | Interact with station hardware / supply cache; toggle the generator to cut or restore station lights |
+| `E` (hold) | Interact with station hardware / supply cache; hold at FOB Site A to survey, build modules and repair (progress ticks, a dry click means the stock is short); toggle the generator to cut or restore station lights |
 | `F` | Enter or exit the nearest vehicle |
-| `Q` | Squad orders on foot (then `1`–`4`); switch seat in a vehicle |
+| `Q` | Squad orders on foot (then `1`–`9`: follow, hold, move, engage, assault, suppress, flank left, flank right, treat); switch seat in a vehicle |
 | `H` | Use a medkit |
 | `Tab` / `M` | Tactical map (local zoom / overview); `-` `+` or wheel zoom |
 | `T` | Air support: on the map, strafe the cursor position; outside the map, re-task the waypoint |
 | `I` | Inventory |
-| `Esc` | Pause: current objective, resume, restart, settings, controls, main menu |
+| `J` | Contract board: `1`–`4` accept an offer (`J` closes) |
+| `L` | Field journal: events, sector summary, standing (`L` closes) |
+| `Esc` | Pause: current objective, save, resume, restart, settings, controls, main menu |
 
 ## Assets and credits
 
@@ -141,16 +147,39 @@ src/
 │   ├── weaponFx.ts          # Brass casing and muzzle smoke pools
 │   ├── Weapons.ts           # Weapon handling: burst, bloom, recoil climb, ADS, staged reloads, view-model pose
 │   ├── Ballistics.ts        # Projectiles, gravity, damage falloff, penetration, impacts, explosions, grenades, dust, tracers
-│   └── HealthSystem.ts      # Health, injury state, medkits, resupply
+│   ├── HealthSystem.ts      # Health, injury state, medkits, resupply
+│   ├── Wounds.ts            # Wounds, bleeding and triage state machine (M2)
+│   ├── Suppression.ts       # 0..1 suppression meter per soldier: near misses, bursts, decay (M2)
+│   ├── Stamina.ts           # Stamina, carried load and movement / aim modifiers (M2)
+│   ├── Comms.ts             # Shout / radio range, contact loss and buffered squad orders (M2)
+│   ├── SquadCommands.ts     # Squad command set and order validation: assault, suppress, flank, treat (M2)
+│   └── BattleCalibration.ts # Live vs Abstract battle model and battleK calibration (M5)
 ├── ai/
 │   ├── Perception.ts        # Nav grid + A*, cover search, sight cones and hearing
 │   ├── Stealth.ts           # Darkness, weather, lamp, stance, foliage and muzzle-flash visibility model
 │   ├── EnemyAI.ts           # Hostile state machine, fireteam bounding overwatch, suppression, radio, soldier models
-│   └── SquadAI.ts           # Bravo behaviour for follow / hold / move / engage (base of fire + flanking bounds)
+│   ├── SquadAI.ts           # Bravo behaviour for follow / hold / move / engage and campaign orders (base of fire + flanking bounds)
+│   └── TacticalAI.ts        # Cover scoring, flank planning and lean-out fire windows (pure geometry, M2)
 ├── vehicles/
 │   └── Vehicles.ts          # LTV, truck, APC, tank, helicopter: models, driving/flight, seats, turrets, damage
 ├── support/
 │   └── AirSupport.ts        # Viper 1 close air support: sortie limits, attack run, jet model, events
+├── campaign/
+│   ├── CampaignDirector.ts  # Faction strategic AI: orders, raids, convoy and contract scheduling (M3)
+│   ├── ContractBoard.ts     # Contract offers, acceptance (J, 1–4), progress and standing (M3)
+│   ├── Loyalty.ts           # Sector loyalty rules and journal deltas (M3)
+│   ├── SectorState.ts       # Pure sector state helpers: simulation tiers, intel, loyalty
+│   ├── Streaming.ts         # Three logical sectors, streaming tiers and runtime activation
+│   └── WorldGen.ts          # World generation from content/sectors.json and sites
+├── intel/
+│   └── IntelSystem.ts       # Per-sector intel from sight, optics and contracts; map reveals (M3)
+├── logistics/
+│   ├── SupplyGraph.ts       # Abstract supply nodes, stock and routes (M1)
+│   ├── ConvoySystem.ts      # Live convoys on routes: dispatch, ambush, reroute, delivery (M1)
+│   └── FobSystem.ts         # FOB Site A: survey, modules, upkeep, repair and raids (M4)
+├── save/
+│   ├── SaveSchema.ts        # Save v5 schema and migrations from v1–v4 (M0)
+│   └── SaveStore.ts         # localStorage slot (ironveil-save-v1), size and error status
 ├── ui/
 │   ├── store.ts             # hudStore (slim snapshot + damage flash), uiStore (screens, panels, overlays), actions
 │   ├── UiApp.tsx            # React root: picks the active screen, panel or overlay
@@ -159,6 +188,8 @@ src/
 │   ├── HUD.ts               # Facade over the stores: screen switching, slim snapshot, damage flash
 │   ├── TacticalMap.ts       # Facade over the map overlay; mapRenderer.ts draws the canvas
 │   ├── CommandMenu.ts       # Facade for squad orders and roster
+│   ├── ContractPanel.ts     # Contract board overlay (J), mounted into the DOM
+│   ├── JournalPanel.ts      # Field journal overlay (L), mounted into the DOM
 │   └── Inventory.ts         # Facade for the loadout overlay
 ├── components/
 │   └── ui/                  # shadcn/ui components (radix-nova style)
@@ -166,6 +197,7 @@ src/
 │   └── utils.ts             # cn() class merge helper
 ├── types/
 │   └── index.ts             # Shared interfaces, Team enum, settings, snapshots
+├── content/                 # Campaign tuning JSON: campaign, combat, contracts, convoys, factions, resources, sectors, sites, wounds
 └── style.css                # Tailwind v4 entry, shadcn tokens, dusk-tactical menu/overlay/scope/map styles
 ```
 
@@ -180,10 +212,11 @@ src/
 5. Player movement and gunfire emit sound stimuli to the AI managers.
 6. AI updates and events are processed; close air support steps and resolves gun-run impacts; grenades and projectiles step; impacts apply damage, explosions, vehicle destruction and ejection.
 7. Interaction → `MissionManager.update(player, dt, kills)` → objective marker, HUD snapshot → `Renderer.update(dt)` → `Renderer.render()` → low-poly render stats.
+8. The campaign layer runs the sector simulation tiers, intel, convoys, director, contract board, FOB, squad comms, wounds / suppression / load rules and the autosave check.
 
 ## Balance and next steps
 
-- Tuning lives in: `WEAPON_SPECS` and `VIEW_PROFILES` (`combat/weaponSpecs.ts`), `VEHICLE_SPECS` and `SPAWNS` (`vehicles/Vehicles.ts`), enemy/squad spawns and sight ranges (`ai/EnemyAI.ts`, `ai/SquadAI.ts`), stealth factors (`ai/Stealth.ts`), and `buildMission()` / `VALLEY_RELAY_COMPLETE_COPY` / `DAY_SECONDS` (`main.ts`).
+- Tuning lives in: `WEAPON_SPECS` and `VIEW_PROFILES` (`combat/weaponSpecs.ts`), `VEHICLE_SPECS` and `SPAWNS` (`vehicles/Vehicles.ts`), enemy/squad spawns and sight ranges (`ai/EnemyAI.ts`, `ai/SquadAI.ts`), stealth factors (`ai/Stealth.ts`), campaign data in `content/*.json` (campaign, combat, contracts, convoys, factions, resources, sectors, sites, wounds), and `buildMission()` / `VALLEY_RELAY_COMPLETE_COPY` / `DAY_SECONDS` (`main.ts`).
 - UI components live in `src/components/ui/` (shadcn/ui) and `src/ui/components/` (game screens). Add shared components with `npx shadcn@latest add <name>`.
 - **Next ideas:** AI using vehicles, a larger island with villages and rivers, a scenario editor, baked navmesh, refined vehicle physics and more close-air-support airframes (napalm, smoke, medevac).
 

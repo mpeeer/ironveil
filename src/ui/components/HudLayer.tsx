@@ -20,6 +20,9 @@ export function HudLayer() {
   return (
     <div className="hud-root">
       <div className={cn('damage-vignette', low && 'is-low')} />
+      {(snap.suppression ?? 0) > 0.05 && (
+        <div className="suppress-vignette" style={{ opacity: Math.min(1, (snap.suppression ?? 0) * 0.9) }} aria-hidden="true" />
+      )}
       {hud.damageKey > 0 && <div key={hud.damageKey} className="damage-flash" />}
       {scopeT > 0.01 && <ScopeOverlay t={scopeT} />}
     </div>

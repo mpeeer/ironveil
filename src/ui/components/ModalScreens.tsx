@@ -24,11 +24,13 @@ const KEY_STRIP: Array<{ keys: string[]; label: string }> = [
   { keys: ['Q'], label: 'ORDERS' },
   { keys: ['TAB'], label: 'MAP' },
   { keys: ['I'], label: 'INVENTORY' },
+  { keys: ['J'], label: 'CONTRACTS' },
+  { keys: ['L'], label: 'JOURNAL' },
   { keys: ['ESC'], label: 'PAUSE' },
 ];
 
 export function PauseScreen() {
-  const { pauseReason } = useUiState();
+  const { pauseReason, saveStatus } = useUiState();
   const objective = useHudState().snapshot;
   const objectiveIndex = objective ? Math.min(objective.objectiveIndex + 1, Math.max(objective.objectiveTotal, 1)) : 0;
   const objectiveTotal = objective ? Math.max(objective.objectiveTotal, 1) : 0;
@@ -71,6 +73,9 @@ export function PauseScreen() {
             <Play data-icon="inline-start" />
             RESUME OPERATION
           </Button>
+          <Button variant="outline" className="menu-btn menu-btn-ghost" onClick={() => uiActions.saveGame()}>
+            SAVE GAME
+          </Button>
           <Button variant="outline" className="menu-btn menu-btn-ghost" onClick={() => uiActions.restart()}>
             <RotateCcw data-icon="inline-start" />
             RESTART
@@ -87,6 +92,7 @@ export function PauseScreen() {
             MAIN MENU
           </Button>
         </div>
+        {saveStatus && <p className="modal-copy save-status">{saveStatus}</p>}
         <div className="keystrip">
           {KEY_STRIP.map((item) => (
             <span key={item.label}>

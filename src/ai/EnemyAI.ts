@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import type { Physics } from '../core/Physics';
 import { Team, type AlertLevel, type Stance, type Vector3Like } from '../types';
 import type { HitTarget } from '../combat/Ballistics';
+import type { SuppressionEffects } from '../combat/Suppression';
+
+const NEUTRAL_SUPPRESSION: SuppressionEffects = { level: 0, aim: 1, move: 1, reload: 1, forcedCover: false };
 import {
   advanceAlongPath,
   type NavMeshRuntime,
@@ -407,6 +410,7 @@ export class EnemyManager {
   private readonly hostileMarkerTexture: THREE.Texture;
   private clock = 0;
   private dynamicCount = 0;
+  private suppressionQuery: (id: string) => SuppressionEffects = () => NEUTRAL_SUPPRESSION;
 
   // --- fireteam tactics (bounding overwatch + flanking) ---------------------
   private readonly plans: Record<FireteamId, FireteamPlan> = {
@@ -911,7 +915,8 @@ export class EnemyManager {
   // Frame update
   // -------------------------------------------------------------------------
 
-  update(dt: number, time: number, targets: CombatTarget[]): void {
+  update(dt: number, time: number, targets: CombatTarget[], suppression?: (id: string) => SuppressionEffects): void {
+    this.suppressionQuery = suppression ?? (() => NEUTRAL_SUPPRESSION);
     this.clock += dt;
     for (const e of this.units) {
       if (!e.alive) {
@@ -1109,6 +1114,7 @@ export class EnemyManager {
   private alertedBehavior(e: EnemyUnit, dt: number, time: number, targets: CombatTarget[]): void {
     const visible = e.targetId !== null && e.lastSeen < 0.4;
     const target = visible ? (targets.find((t) => t.id === e.targetId) ?? null) : null;
+    const sup = this.suppressionQuery(e.id);
     e.coverTimer -= dt;
 
     // Fireteam tactics take over while the team has a live or recent contact.
@@ -1146,7 +1152,7 @@ export class EnemyManager {
       if (e.coverPos && !e.inCover) {
         e.burstLeft = 0;
         e.tactic = 'TAKING COVER';
-        const arrived = this.moveToward(e, e.coverPos, 4.6, dt);
+        const arrived = this.moveToward(e, e.coverPos, 4.6 * sup.move, dt);
         if (arrived || Math.hypot(e.coverPos.x - e.feet.x, e.coverPos.z - e.feet.z) < 1.1) {
           e.feet.x = e.coverPos.x;
           e.feet.z = e.coverPos.z;
@@ -1167,7 +1173,8 @@ export class EnemyManager {
         this.tryShoot(e, dt, target, targetChest);
 
         // In cover and still in contact: sometimes shift to a closer flank spot.
-        if (e.inCover && e.coverTimer <= 0) {
+        // A pinned soldier (suppression 0.85+) only hunkers down.
+        if (e.inCover && e.coverTimer <= 0 && !sup.forcedCover) {
           e.coverTimer = 4.2 + Math.random() * 1.8;
           if (Math.random() < 0.5) {
             const alt = this.world.nav.findCover(e.feet, target.feet, 10);
@@ -1202,7 +1209,7 @@ export class EnemyManager {
     if (e.lastKnown && e.lastSeen < 8.5) {
       const dist = Math.hypot(e.lastKnown.x - e.feet.x, e.lastKnown.z - e.feet.z);
       if (dist > 3.2) {
-        this.moveToward(e, e.lastKnown, 3.6, dt);
+        this.moveToward(e, e.lastKnown, 3.6 * sup.move, dt);
         e.tactic = 'ADVANCING';
         e.scanTimer = 0;
         return;
@@ -1702,12 +1709,14 @@ export class EnemyManager {
     e.roundsLeft--;
     if (e.roundsLeft <= 0) {
       e.roundsLeft = 30;
-      e.reloadTimer = 2.3;
+      e.reloadTimer = 2.3 * this.suppressionQuery(e.id).reload;
       e.burstLeft = 0;
     }
 
     const dist = Math.hypot(target.feet.x - e.feet.x, target.feet.z - e.feet.z);
     let hitChance = 0.42 * clamp(1 - dist / 64, 0, 1);
+    // Suppressed shooters aim worse and expose themselves less.
+    hitChance *= this.suppressionQuery(e.id).aim;
     if (target.id === 'player') {
       if (target.stance === 'prone') hitChance *= 0.62;
       else if (target.stance === 'crouch') hitChance *= 0.82;

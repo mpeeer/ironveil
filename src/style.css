@@ -173,14 +173,6 @@
 .mono {
   font-family: var(--font-mono);
 }
-.tac-panel {
-  position: relative;
-  background:
-    linear-gradient(180deg, rgba(22, 31, 32, 0.82) 0%, rgba(8, 13, 14, 0.78) 100%);
-  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
-  box-shadow: inset 0 0 0 1px var(--line);
-  backdrop-filter: blur(3px);
-}
 .tac-overline {
   display: flex;
   align-items: center;
@@ -436,20 +428,6 @@ kbd[data-slot="kbd"] {
   height: 17px;
   flex: none;
 }
-.menu-btn .btn-tag {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 500;
-  opacity: 0.7;
-}
-
-.tac-card[data-slot="card"] {
-  border-radius: 0;
-  background: linear-gradient(180deg, rgba(19, 27, 28, 0.94) 0%, rgba(9, 14, 15, 0.94) 100%);
-  box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--sand);
-}
-
 /* Start screen: title and one PLAY button over the live valley backdrop. */
 .screen-start {
   overflow-y: auto;
@@ -1500,10 +1478,44 @@ kbd[data-slot="kbd"] {
   .stat-grid {
     grid-template-columns: 1fr 1fr;
   }
+  .screen-modal {
+    padding: 10px 12px;
+  }
   .modal-card,
   .inv-shell,
   .map-shell {
     padding: 18px 16px 14px;
+  }
+  .modal-title {
+    margin: 6px 0 6px;
+    font-size: clamp(36px, 9vw, 46px);
+  }
+  .modal-copy {
+    font-size: 13.5px;
+  }
+  .pause-objective {
+    margin-top: 10px;
+    padding: 8px 10px 9px;
+    gap: 3px;
+  }
+  .pause-objective b {
+    font-size: 19px;
+  }
+  .pause-objective p {
+    font-size: 12px;
+    line-height: 1.32;
+  }
+  .modal-actions {
+    margin-top: 12px;
+    gap: 6px;
+  }
+  .modal-actions .menu-btn[data-slot="button"] {
+    height: 38px;
+  }
+  .keystrip {
+    margin-top: 12px;
+    padding-top: 10px;
+    gap: 5px 12px;
   }
   .control-row {
     grid-template-columns: 92px 1fr;
@@ -1552,5 +1564,205 @@ kbd[data-slot="kbd"] {
     animation-iteration-count: 1 !important;
     transition-duration: 0.001s !important;
   }
+}
+
+
+/* ===========================================================================
+   M2-M5 overlays ported from build 0.3: contract board (J), field journal (L),
+   radio feed, consequence banner and the old command-menu panel shell.
+   =========================================================================== */
+:root {
+  --f-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', monospace;
+  --f-display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --green: #9bd08f;
+  --red: #ff6a4d;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.command-menu {
+  position: absolute;
+  right: clamp(18px, 2.6vw, 38px);
+  top: clamp(78px, 11vh, 120px);
+  z-index: 15;
+  width: 318px;
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  padding: 12px 12px 10px;
+  border: 1px solid rgba(236, 229, 212, 0.18);
+  border-top: 2px solid var(--amber);
+  background: rgba(7, 11, 12, 0.92);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+  color: var(--sand, #ece5d4);
+}
+
+.command-menu .cmd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 9px;
+  font-family: var(--f-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--amber);
+}
+
+.command-menu .cmd-head kbd {
+  padding: 1px 5px;
+  border: 1px solid rgba(236, 229, 212, 0.3);
+  font-family: var(--f-mono);
+  font-size: 9px;
+  color: var(--sand, #ece5d4);
+}
+
+.suppress-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 42%, rgba(0, 0, 0, 0.78) 100%);
+  transition: opacity 0.2s linear;
+}
+
+/* Contract board (M3) */
+.contract-panel {
+  width: 372px;
+}
+
+.contract-section {
+  margin-bottom: 10px;
+}
+
+.contract-label {
+  margin-bottom: 5px;
+  font-family: var(--f-mono);
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  color: var(--muted);
+}
+
+.contract-card {
+  width: 100%;
+  align-items: flex-start;
+}
+
+.contract-card span {
+  gap: 3px;
+}
+
+.contract-card em.contract-state {
+  color: var(--amber);
+  letter-spacing: 0.08em;
+}
+
+.contract-card em.contract-reward {
+  color: var(--green);
+}
+
+.contract-card.is-locked em.contract-state {
+  color: var(--red);
+}
+
+.contract-card.is-hurt em.contract-state {
+  color: var(--red);
+}
+
+.contract-empty {
+  padding: 6px 8px;
+  border: 1px dashed rgba(236, 229, 212, 0.14);
+  font-family: var(--f-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.contract-standing {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(236, 229, 212, 0.12);
+  font-family: var(--f-mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  color: var(--green);
+}
+
+.contract-foot {
+  margin-top: 6px;
+  font-family: var(--f-mono);
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}
+
+.save-status {
+  margin: 14px 0 0;
+  min-height: 16px;
+  color: var(--green);
+}
+
+
+/* Field journal (M5) */
+.journal-panel {
+  width: min(430px, calc(100vw - 36px));
+}
+
+.journal-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 9px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(236, 229, 212, 0.12);
+}
+
+.journal-summary-row {
+  font-family: var(--f-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.07em;
+  color: var(--sand-dim);
+}
+
+.journal-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: min(46vh, 380px);
+  margin-bottom: 8px;
+  padding-right: 4px;
+  overflow-y: auto;
+}
+
+.journal-entry {
+  padding: 7px 9px;
+  border: 1px solid rgba(236, 229, 212, 0.1);
+  background: rgba(236, 229, 212, 0.03);
+}
+
+.journal-entry-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: var(--f-mono);
+  font-size: 8px;
+  letter-spacing: 0.12em;
+  color: var(--amber);
+}
+
+.journal-entry-head em {
+  font-style: normal;
+  color: var(--muted);
+}
+
+.journal-entry p {
+  margin: 4px 0 0;
+  font-family: var(--f-mono);
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: var(--sand-dim);
 }
 

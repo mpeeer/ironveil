@@ -4,6 +4,8 @@ import { mountUi } from './mount';
 
 export type {
   MapContact,
+  MapConvoy,
+  MapNode,
   MapSquadMember,
   MapPlace,
   MapVehicle,

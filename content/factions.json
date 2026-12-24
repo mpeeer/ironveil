@@ -1,0 +1,8 @@
+{
+  "factions": [
+    { "id": "halcyon", "name": "Halcyon", "playable": true, "color": "#7fe0b0" },
+    { "id": "cinder", "name": "Cinder Front", "playable": false, "color": "#ff6a4d" },
+    { "id": "saltworks", "name": "Saltworks", "playable": false, "color": "#c9c2a8" },
+    { "id": "neutral", "name": "Neutral", "playable": false, "color": "#8f9388" }
+  ]
+}

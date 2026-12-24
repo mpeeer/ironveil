@@ -19,14 +19,22 @@ export class HUD {
   onRestart: () => void = () => {};
   onMainMenu: () => void = () => {};
   onSettingsChange: (settings: PlayerSettings) => void = () => {};
+  onSave: () => void = () => {};
 
-  constructor(_root: HTMLElement) {
+  constructor() {
     mountUi();
     uiHandlers.onDeploy = () => this.onDeploy();
     uiHandlers.onResume = () => this.onResume();
     uiHandlers.onRestart = () => this.onRestart();
     uiHandlers.onMainMenu = () => this.onMainMenu();
     uiHandlers.onSettingsChange = (next) => this.onSettingsChange(next);
+    uiHandlers.onSave = () => this.onSave();
+  }
+
+  /** One-line save status in the pause menu (empty hides it). */
+  setSaveStatus(text: string): void {
+    if (uiStore.get().saveStatus === text) return;
+    uiStore.set((prev) => ({ ...prev, saveStatus: text }));
   }
 
   setSettings(settings: PlayerSettings): void {
