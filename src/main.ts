@@ -7,6 +7,7 @@ import './style.css';
 
 import { AudioSystem } from './core/Audio';
 import { Input, type InputPauseReason } from './core/Input';
+import { sanitizeKeyBindings } from './core/keybinds';
 import { Physics, type CharacterController } from './core/Physics';
 import { Renderer } from './core/Renderer';
 import { HUD } from './ui/HUD';
@@ -162,11 +163,12 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 function loadSettings(): PlayerSettings {
-  const settings: PlayerSettings = { ...DEFAULT_PLAYER_SETTINGS };
+  const settings: PlayerSettings = { ...DEFAULT_PLAYER_SETTINGS, keyBindings: sanitizeKeyBindings(null) };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (!raw) return settings;
     const data = JSON.parse(raw) as Partial<PlayerSettings>;
+    settings.keyBindings = sanitizeKeyBindings(data.keyBindings);
     if (typeof data.sensitivity === 'number' && Number.isFinite(data.sensitivity)) settings.sensitivity = clamp(data.sensitivity, 0.0005, 0.008);
     if (typeof data.fov === 'number' && Number.isFinite(data.fov)) settings.fov = clamp(data.fov, 55, 110);
     if (typeof data.masterVolume === 'number' && Number.isFinite(data.masterVolume)) settings.masterVolume = clamp(data.masterVolume, 0, 1);
@@ -802,6 +804,7 @@ class Game {
 
     const input = new Input(debug);
     input.attach(canvas);
+    input.setBindings(settings.keyBindings);
 
     // Combat systems.
     const weapons = new WeaponSystem();
@@ -933,6 +936,7 @@ class Game {
 
   private handleSettingsChange(next: PlayerSettings): void {
     Object.assign(this.settings, next);
+    this.input.setBindings(this.settings.keyBindings);
     saveSettings(this.settings);
     this.renderer.setQuality(this.settings.shadows, this.settings.renderScale);
     this.audio.setVolume(this.settings.masterVolume);
@@ -1005,6 +1009,9 @@ class Game {
         ammoInMag: this.weapons.ammoInMag,
         reserve: this.weapons.reserve,
         fireMode: this.weapons.fireMode,
+        fireModeIndex: this.weapons.fireModeIndex,
+        fireModes: this.weapons.fireModeOptions,
+        steadyT: this.weapons.steadyT,
         reloading: this.weapons.isReloading,
         adsT: this.weapons.adsT,
         spread: this.weapons.spread,
@@ -2622,7 +2629,7 @@ class Game {
       this.audio.uiClick();
     }
     if (this.contractsOpen) {
-      if (inputFrame.switchWeaponPressed !== null) this.contractPanel.pick(inputFrame.switchWeaponPressed);
+      if (inputFrame.menuPick !== null) this.contractPanel.pick(inputFrame.menuPick);
       this.contractPanel.update(this.buildContractPanelState());
       return;
     }
@@ -2686,15 +2693,14 @@ class Game {
           this.audio.uiClick();
         }
       }
-      if (this.commandMenu.isOpen && inputFrame.switchWeaponPressed !== null) {
-        this.commandMenu.pick(inputFrame.switchWeaponPressed);
-        inputFrame.switchWeaponPressed = null;
-      }
       if (this.commandMenu.isOpen) {
-        // Orders are chosen from the menu, so the trigger and sights stay idle.
+        if (inputFrame.menuPick !== null) this.commandMenu.pick(inputFrame.menuPick);
+        // Orders are chosen from the menu, so the trigger, sights and weapon keys stay idle.
+        inputFrame.switchWeaponPressed = null;
         inputFrame.fireHeld = false;
         inputFrame.firePressed = false;
         inputFrame.aimHeld = false;
+        inputFrame.steadyHeld = false;
       }
     }
 
@@ -3346,7 +3352,9 @@ class Game {
     // --- movement + physics ---------------------------------------------------
     const adsZoom = Math.min(1, this.weapons.equipped.adsFov / Math.max(this.settings.fov, 1));
     this.player.lookScale = 1 - this.weapons.adsT * (1 - adsZoom);
-    this.player.prepareMovement(dt, inputFrame);
+    // Aiming cancels the sprint, so the sights come up even while Shift is held.
+    const moveInput = inputFrame.aimHeld ? { ...inputFrame, sprint: false } : inputFrame;
+    this.player.prepareMovement(dt, moveInput);
     this.physics.step(dt);
 
     const firstPersonView = !this.thirdPerson || this.weapons.adsActive;
@@ -3365,6 +3373,7 @@ class Game {
       triggerHeld: inputFrame.fireHeld,
       triggerPressed: inputFrame.firePressed,
       aimHeld: inputFrame.aimHeld,
+      steadyHeld: inputFrame.steadyHeld,
       reloadPressed: inputFrame.reloadPressed,
       fireModePressed: inputFrame.fireModePressed,
       switchTo: inputFrame.switchWeaponPressed,
@@ -3386,7 +3395,8 @@ class Game {
     if (weaponUpdate.reloadFinished) this.audio.reloadEnd();
     for (const cue of weaponUpdate.cues) this.audio.reloadCue(cue);
     if (weaponUpdate.dryFire) this.audio.dryFire();
-    if (weaponUpdate.switched || weaponUpdate.fireModeChanged) this.audio.uiClick();
+    if (weaponUpdate.switched) this.audio.uiClick();
+    if (weaponUpdate.fireModeChanged) this.audio.fireSelect(this.weapons.fireModeIndex);
     for (const shot of weaponUpdate.shots) this.playerFire(shot);
 
     // --- movement noise ---------------------------------------------------------

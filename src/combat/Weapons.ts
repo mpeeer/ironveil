@@ -56,6 +56,7 @@ export class WeaponSystem {
   private recoilSide = 1;
   private boltKick = 0;
   private adsBlend = 0;
+  private steadyBlend = 0;
   private sprintT = 0;
   private bobTime = 0;
   private bobAmount = 0;
@@ -156,6 +157,21 @@ export class WeaponSystem {
     return weaponFireModeLabel(rt.spec.fireModes[rt.fireModeIndex] ?? 'auto', rt.spec);
   }
 
+  get fireModeIndex(): number {
+    return this.runtime[this.equippedIndex].fireModeIndex;
+  }
+
+  /** Labels of every mode the equipped weapon can select, in selector order. */
+  get fireModeOptions(): string[] {
+    const spec = this.equipped;
+    return spec.fireModes.map((mode) => weaponFireModeLabel(mode, spec));
+  }
+
+  /** 0..1 steady-aim blend, used for cone of fire, sway and debug checks. */
+  get steadyT(): number {
+    return this.steadyBlend;
+  }
+
   /** 0..1 blend into the sniper scope overlay. Zero for every other weapon. */
   get scopeT(): number {
     if (this.equipped.skin !== 'sniper' || this.reloadTimer >= 0) return 0;
@@ -253,6 +269,7 @@ export class WeaponSystem {
     this.pressBuffer = 0;
     this.bloom = 0;
     this.adsBlend = 0;
+    this.steadyBlend = 0;
     this.sprintT = 0;
     this.recoilVis = 0;
     this.boltKick = 0;
@@ -327,7 +344,7 @@ export class WeaponSystem {
     this.flashTimer = Math.max(0, this.flashTimer - step);
     this.sinceShot += step;
     if (this.sinceShot > 0.3) this.shotsFired = 0;
-    this.bloom = Math.max(0, this.bloom - step * (2.8 + this.bloom * 2.2));
+    this.bloom = Math.max(0, this.bloom - step * (2.8 + this.bloom * 2.2) * (1 + 1.3 * this.steadyBlend));
     this.recoilVis *= Math.exp(-9 * step);
     this.boltKick *= Math.exp(-22 * step);
     this.landOffset *= Math.exp(-9 * step);
@@ -384,6 +401,10 @@ export class WeaponSystem {
     const canAim = intent.aimHeld && !intent.sprinting && this.reloadTimer < 0 && this.raiseTimer <= 0;
     const adsStep = step / Math.max(0.05, spec.adsTime);
     this.adsBlend = canAim ? Math.min(1, this.adsBlend + adsStep) : Math.max(0, this.adsBlend - adsStep * 1.3);
+    // Steady aim: hold the steady key with aim. It fades in quickly behind the sights and drops at once.
+    const steady = intent.steadyHeld === true && canAim && this.adsBlend > 0.2;
+    const steadyStep = step / 0.12;
+    this.steadyBlend = steady ? Math.min(1, this.steadyBlend + steadyStep) : Math.max(0, this.steadyBlend - steadyStep * 1.5);
     const sprintTarget = intent.sprinting && !canAim ? 1 : 0;
     this.sprintT += (sprintTarget - this.sprintT) * (1 - Math.exp(-step * (sprintTarget > this.sprintT ? 11 : 8)));
 
@@ -391,7 +412,9 @@ export class WeaponSystem {
     if (intent.reloadPressed && this.startReload(rt)) result.reloadStarted = true;
 
     // --- Trigger buffer and the cone of fire used by any round this frame
-    if (intent.triggerPressed) this.pressBuffer = 0.18;
+    // A fresh pull arms the shot. In burst mode pulls during a running burst are ignored,
+    // so a held or mashed trigger cannot stack bursts: each burst needs a new press.
+    if (intent.triggerPressed && (mode !== 'burst' || this.burstLeft === 0)) this.pressBuffer = 0.18;
     else this.pressBuffer = Math.max(0, this.pressBuffer - step);
     const triggerBusy =
       mode === 'burst'
@@ -504,7 +527,9 @@ export class WeaponSystem {
     const speedK = clamp((intent.speed ?? (intent.moving ? 3.2 : 0)) / 4.3, 0, 1.4);
     const moveMul = intent.moving && intent.grounded ? 1 + ((spec.moveSpread ?? 1.3) - 1) * clamp(speedK, 0.25, 1.3) : 1;
     const airMul = intent.grounded ? 1 : 2.2;
-    return (baseSpread * stanceMul * moveMul * airMul + this.bloom * (1 - 0.3 * adsEase)) * this.spreadModifier;
+    // Steady aim tightens the whole cone, most of all behind the sights.
+    const steadyMul = 1 - 0.4 * this.steadyBlend * adsEase;
+    return (baseSpread * stanceMul * moveMul * airMul + this.bloom * (1 - 0.3 * adsEase)) * steadyMul * this.spreadModifier;
   }
 
   private startReload(rt: WeaponRuntime): boolean {
@@ -611,7 +636,7 @@ export class WeaponSystem {
     const lowered = 1 - raise;
 
     // Look-lag sway: the gun trails behind quick turns and settles when aiming.
-    const swayScale = 1 - 0.72 * ads;
+    const swayScale = (1 - 0.72 * ads) * (1 - 0.85 * this.steadyBlend * ads);
     const lookX = intent.lookX ?? 0;
     const lookY = intent.lookY ?? 0;
     const tSwayX = clamp(lookX * 0.0009, -0.05, 0.05) * swayScale;
@@ -627,7 +652,7 @@ export class WeaponSystem {
     const bobMul = (1 - 0.84 * ads) * (1 - 0.35 * sprint) * (0.3 + 0.7 * this.bobAmount);
     const bobX = Math.sin(this.bobTime) * 0.0065 * bobMul;
     const bobY = (Math.abs(Math.cos(this.bobTime)) - 0.5) * -0.008 * bobMul;
-    const breath = (1 - 0.6 * ads) * (1 - 0.6 * this.bobAmount);
+    const breath = (1 - 0.6 * ads) * (1 - 0.6 * this.bobAmount) * (1 - 0.9 * this.steadyBlend * ads);
     const breathY = Math.sin(this.idleT * 1.35) * 0.0016 * breath;
 
     // Rig motion carries the effects (casings, smoke) with the weapon.

@@ -62,7 +62,9 @@ export const WEAPON_SPECS: readonly WeaponSpec[] = Object.freeze([
     skin: 'rifle',
     role: 'ASSAULT CARBINE',
     magazineSize: 30,
-    fireModes: ['auto', 'semi'],
+    // SEMI stays at index 1 so saves made before the selector rework keep their mode.
+    fireModes: ['auto', 'semi', 'burst'],
+    burstCount: 3,
     damage: 32,
     falloffStart: 34,
     falloffEnd: 72,
@@ -123,7 +125,7 @@ export const WEAPON_SPECS: readonly WeaponSpec[] = Object.freeze([
     skin: 'lmg',
     role: 'SUPPORT MACHINE GUN',
     magazineSize: 100,
-    fireModes: ['auto'],
+    fireModes: ['auto', 'semi'],
     damage: 35,
     falloffStart: 40,
     falloffEnd: 88,
@@ -228,6 +230,8 @@ export interface WeaponIntent {
   triggerHeld: boolean;
   triggerPressed: boolean;
   aimHeld: boolean;
+  /** M3: hold with aim to steady sway, bloom recovery and the cone of fire. */
+  steadyHeld?: boolean;
   reloadPressed: boolean;
   /** M2: cone-of-fire multiplier from wounds, suppression, stamina and load (1 = default). */
   spreadMod?: number;

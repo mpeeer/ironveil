@@ -3,6 +3,8 @@
  * Runtime systems import these types only; no gameplay logic lives here.
  */
 
+import { defaultKeyBindings, type KeyBindings } from '../core/keybinds';
+
 export type GameState = 'menu' | 'playing' | 'paused' | 'won' | 'lost';
 
 export type PauseReason = 'user' | 'lock' | 'error';
@@ -58,6 +60,8 @@ export interface PlayerSettings {
   shadows: boolean;
   /** Internal render resolution scale, 0.5..1. */
   renderScale: number;
+  /** Key and mouse binding for each game action. */
+  keyBindings: KeyBindings;
 }
 
 export const DEFAULT_PLAYER_SETTINGS: Readonly<PlayerSettings> = Object.freeze({
@@ -67,6 +71,7 @@ export const DEFAULT_PLAYER_SETTINGS: Readonly<PlayerSettings> = Object.freeze({
   masterVolume: 0.7,
   shadows: true,
   renderScale: 1,
+  keyBindings: defaultKeyBindings(),
 });
 
 export interface WorldConfig {
@@ -115,6 +120,8 @@ export interface InputFrame {
   firePressed: boolean;
   fireHeld: boolean;
   aimHeld: boolean;
+  /** Hold with aim to steady the weapon: less sway, faster bloom recovery, tighter cone. */
+  steadyHeld: boolean;
   reloadPressed: boolean;
   medicPressed: boolean;
   /** Q: squad orders on foot, seat switch in vehicles. */
@@ -135,8 +142,10 @@ export interface InputFrame {
   zoomInPressed: boolean;
   zoomOutPressed: boolean;
   wheelDelta: number;
-  /** Zero-based weapon slot from keys 1-5, or null when no slot key was pressed this frame. */
+  /** Zero-based weapon slot from the weapon-slot bindings, or null when none was pressed this frame. */
   switchWeaponPressed: number | null;
+  /** Zero-based option from the raw digit keys 1-9 for menus, or null when none was pressed this frame. */
+  menuPick: number | null;
   lookX: number;
   lookY: number;
   pointerLocked: boolean;

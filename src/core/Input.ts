@@ -1,4 +1,11 @@
 import type { InputFrame } from '../types';
+import {
+  defaultKeyBindings,
+  normalizeBindingCode,
+  sanitizeKeyBindings,
+  type BindableAction,
+  type KeyBindings,
+} from './keybinds';
 
 export type InputPauseReason = 'user' | 'lock';
 
@@ -7,47 +14,25 @@ export interface InputCallbacks {
   onLockError?: () => void;
 }
 
-const PREVENT_DEFAULT_CODES = new Set([
-  'KeyW',
-  'KeyA',
-  'KeyS',
-  'KeyD',
-  'KeyC',
-  'KeyZ',
-  'KeyE',
-  'KeyF',
-  'KeyR',
-  'KeyQ',
-  'KeyH',
-  'KeyB',
-  'KeyG',
-  'KeyV',
-  'KeyM',
-  'KeyT',
-  'KeyI',
-  'KeyJ',
-  'KeyL',
-  'Space',
+/** Keys the game always keeps for itself, even if the matching action is unbound. */
+const ALWAYS_PREVENT_CODES = new Set([
   'Tab',
-  'ShiftLeft',
-  'ShiftRight',
+  'Space',
+  'Backspace',
+  'Delete',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
   'ControlLeft',
-  'ControlRight',
-  'Minus',
-  'Equal',
-  'Digit1',
-  'Digit2',
-  'Digit3',
-  'Digit4',
-  'Digit5',
-  'Digit6',
-  'Digit7',
-  'Digit8',
-  'Digit9',
+  'NumpadAdd',
+  'NumpadSubtract',
 ]);
 
+const WEAPON_ACTIONS: readonly BindableAction[] = ['weapon1', 'weapon2', 'weapon3', 'weapon4', 'weapon5'];
+
 /**
- * Tactical keyboard/mouse layer with pointer-lock camera look.
+ * Tactical keyboard/mouse layer with pointer-lock camera look and rebindable actions.
  * It captures raw state only. Player movement and camera math live in main.ts.
  */
 export class Input {
@@ -59,17 +44,20 @@ export class Input {
   private locked = false;
   private hadLock = false;
 
-  private readonly keys = new Set<string>();
+  private bindings: KeyBindings = defaultKeyBindings();
+  /** Keyboard codes currently assigned to an action; mouse codes are checked on mousedown. */
+  private boundKeys = new Set<string>();
+
+  /** Held key and mouse codes ("KeyW", "Mouse0"). */
+  private readonly held = new Set<string>();
   private readonly pressed = new Set<string>();
   private lookX = 0;
   private lookY = 0;
-  private fireHeld = false;
-  private firePressedFlag = false;
-  private aimHeld = false;
   private wheelDelta = 0;
 
   constructor(debug = false) {
     this.debug = debug;
+    this.refreshBoundKeys();
   }
 
   attach(canvas: HTMLCanvasElement): void {
@@ -91,19 +79,33 @@ export class Input {
     this.callbacks = callbacks;
   }
 
+  /** Applies a new key/mouse map. Bad, duplicate or missing entries fall back to defaults. */
+  setBindings(bindings: unknown): void {
+    this.bindings = sanitizeKeyBindings(bindings);
+    this.refreshBoundKeys();
+    this.clear();
+  }
+
+  getBindings(): KeyBindings {
+    return { ...this.bindings };
+  }
+
+  private refreshBoundKeys(): void {
+    this.boundKeys = new Set(
+      Object.values(this.bindings).filter((code): code is string => Boolean(code) && !code.startsWith('Mouse')),
+    );
+  }
+
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (!enabled) this.clear();
   }
 
   clear(): void {
-    this.keys.clear();
+    this.held.clear();
     this.pressed.clear();
     this.lookX = 0;
     this.lookY = 0;
-    this.fireHeld = false;
-    this.firePressedFlag = false;
-    this.aimHeld = false;
     this.wheelDelta = 0;
   }
 
@@ -133,37 +135,53 @@ export class Input {
 
   /** Returns this frame's input and clears one-shot state (pressed keys and mouse look). */
   consumeFrame(): InputFrame {
+    const down = (action: BindableAction): boolean => {
+      const code = this.bindings[action];
+      return Boolean(code) && this.held.has(code);
+    };
+    const hit = (action: BindableAction): boolean => {
+      const code = this.bindings[action];
+      return Boolean(code) && this.pressed.has(code);
+    };
+
+    // Legacy aliases: Ctrl still crouches and descends unless the player has bound Ctrl to an action.
+    const ctrlAlias = !this.boundKeys.has('ControlLeft');
+    const ctrlHeld = ctrlAlias && this.held.has('ControlLeft');
+    const ctrlPressed = ctrlAlias && this.pressed.has('ControlLeft');
+
     const frame: InputFrame = {
-      forward: Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS')),
-      right: Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA')),
-      sprint: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
-      jumpPressed: this.pressed.has('Space'),
-      crouchPressed: this.pressed.has('KeyC') || this.pressed.has('ControlLeft') || this.pressed.has('ControlRight'),
-      crouchHeld: this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.keys.has('ControlRight'),
-      pronePressed: this.pressed.has('KeyZ'),
-      interactPressed: this.pressed.has('KeyE'),
-      interactHeld: this.keys.has('KeyE'),
-      mapPressed: this.pressed.has('Tab'),
-      mapFullPressed: this.pressed.has('KeyM'),
-      airSupportPressed: this.pressed.has('KeyT'),
-      firePressed: this.firePressedFlag,
-      fireHeld: this.fireHeld,
-      aimHeld: this.aimHeld,
-      reloadPressed: this.pressed.has('KeyR'),
-      medicPressed: this.pressed.has('KeyH'),
-      commandPressed: this.pressed.has('KeyQ'),
-      fireModePressed: this.pressed.has('KeyB'),
-      perspectivePressed: this.pressed.has('KeyV'),
-      grenadePressed: this.pressed.has('KeyG'),
-      inventoryPressed: this.pressed.has('KeyI'),
-      contractsPressed: this.pressed.has('KeyJ'),
-      journalPressed: this.pressed.has('KeyL'),
-      vehiclePressed: this.pressed.has('KeyF'),
-      zoomInPressed: this.pressed.has('Equal') || this.pressed.has('NumpadAdd'),
-      zoomOutPressed: this.pressed.has('Minus') || this.pressed.has('NumpadSubtract'),
+      forward: Number(down('moveForward')) - Number(down('moveBack')),
+      right: Number(down('moveRight')) - Number(down('moveLeft')),
+      sprint: down('sprint'),
+      jumpPressed: hit('jump'),
+      jumpHeld: down('jump'),
+      crouchPressed: hit('crouch') || ctrlPressed,
+      crouchHeld: down('crouch') || ctrlHeld,
+      pronePressed: hit('prone'),
+      interactPressed: hit('interact'),
+      interactHeld: down('interact'),
+      mapPressed: hit('map'),
+      mapFullPressed: hit('mapFull'),
+      airSupportPressed: hit('airSupport'),
+      firePressed: hit('fire'),
+      fireHeld: down('fire'),
+      aimHeld: down('aim'),
+      steadyHeld: down('steady'),
+      reloadPressed: hit('reload'),
+      medicPressed: hit('medkit'),
+      commandPressed: hit('command'),
+      fireModePressed: hit('fireMode'),
+      perspectivePressed: hit('perspective'),
+      grenadePressed: hit('grenade'),
+      inventoryPressed: hit('inventory'),
+      contractsPressed: hit('contracts'),
+      journalPressed: hit('journal'),
+      vehiclePressed: hit('vehicle'),
+      zoomInPressed: hit('zoomIn') || this.pressed.has('NumpadAdd'),
+      zoomOutPressed: hit('zoomOut') || this.pressed.has('NumpadSubtract'),
       wheelDelta: this.wheelDelta,
-      jumpHeld: this.keys.has('Space'),
       switchWeaponPressed: this.readWeaponSlot(),
+      menuPick: this.readMenuPick(),
       lookX: this.lookX,
       lookY: this.lookY,
       pointerLocked: this.locked,
@@ -172,13 +190,21 @@ export class Input {
     this.pressed.clear();
     this.lookX = 0;
     this.lookY = 0;
-    this.firePressedFlag = false;
     this.wheelDelta = 0;
     return frame;
   }
 
+  /** Weapon slots come from the bindable weapon actions. */
   private readWeaponSlot(): number | null {
-    // Digits 1-5 change weapon slots; 6-9 are used by the squad order menu (M2).
+    for (let i = 0; i < WEAPON_ACTIONS.length; i++) {
+      const code = this.bindings[WEAPON_ACTIONS[i]];
+      if (code && this.pressed.has(code)) return i;
+    }
+    return null;
+  }
+
+  /** Menu picks (contracts, squad orders) stay on digits 1-9 even if weapon keys are rebound. */
+  private readMenuPick(): number | null {
     for (let i = 1; i <= 9; i++) {
       if (this.pressed.has(`Digit${i}`)) return i - 1;
     }
@@ -197,15 +223,18 @@ export class Input {
       return;
     }
 
-    if (PREVENT_DEFAULT_CODES.has(event.code)) event.preventDefault();
+    const code = normalizeBindingCode(event.code);
+    if (this.boundKeys.has(code) || ALWAYS_PREVENT_CODES.has(code) || /^Digit[1-9]$/.test(code)) {
+      event.preventDefault();
+    }
     if (event.repeat) return;
 
-    this.keys.add(event.code);
-    this.pressed.add(event.code);
+    this.held.add(code);
+    this.pressed.add(code);
   };
 
   private onKeyUp = (event: KeyboardEvent): void => {
-    this.keys.delete(event.code);
+    this.held.delete(normalizeBindingCode(event.code));
   };
 
   private onMouseMove = (event: MouseEvent): void => {
@@ -218,16 +247,17 @@ export class Input {
   private onMouseDown = (event: MouseEvent): void => {
     if (!this.enabled) return;
     if (!this.locked && !this.debug) return;
-    if (event.button === 0) {
-      this.fireHeld = true;
-      this.firePressedFlag = true;
-    } else if (event.button === 2) this.aimHeld = true;
-    if (event.button === 0 || event.button === 2) event.preventDefault();
+    if (event.button < 0 || event.button > 4) return;
+    const code = `Mouse${event.button}`;
+    // Block browser back/forward on mouse buttons 3-4 and middle-click autoscroll.
+    event.preventDefault();
+    this.held.add(code);
+    this.pressed.add(code);
   };
 
   private onMouseUp = (event: MouseEvent): void => {
-    if (event.button === 0) this.fireHeld = false;
-    else if (event.button === 2) this.aimHeld = false;
+    if (event.button < 0 || event.button > 4) return;
+    this.held.delete(`Mouse${event.button}`);
   };
 
   private onWheel = (event: WheelEvent): void => {
@@ -241,12 +271,11 @@ export class Input {
   };
 
   private onWindowBlur = (): void => {
-    // Releases keys but keeps lock state; pointerlockchange handles the actual pause.
-    this.keys.clear();
+    // Releases inputs but keeps lock state; pointerlockchange handles the actual pause.
+    this.held.clear();
     this.pressed.clear();
-    this.fireHeld = false;
-    this.firePressedFlag = false;
-    this.aimHeld = false;
+    this.lookX = 0;
+    this.lookY = 0;
   };
 
   private onPointerLockChange = (): void => {
@@ -261,12 +290,9 @@ export class Input {
 
     this.lookX = 0;
     this.lookY = 0;
-    this.fireHeld = false;
-    this.firePressedFlag = false;
-    this.aimHeld = false;
 
     if (wasLocked && this.hadLock && this.enabled) {
-      this.keys.clear();
+      this.held.clear();
       this.pressed.clear();
       this.callbacks.onPauseRequested?.('lock');
     }

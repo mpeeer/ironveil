@@ -1,10 +1,20 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  KEY_ACTIONS,
+  KEY_ACTION_GROUPS,
+  assignBinding,
+  bindingLabel,
+  defaultKeyBindings,
+  type BindableAction,
+  type KeyBindings,
+} from '@/core/keybinds';
 import { DEFAULT_PLAYER_SETTINGS, type PlayerSettings } from '@/types';
 import { uiActions, useUiState } from '../store';
 
@@ -93,14 +103,109 @@ function SettingSwitch({
   );
 }
 
+/**
+ * Press-to-bind list. While armed, the next key or mouse button (0-4) becomes the
+ * binding. If another action already uses that code, the two actions swap codes.
+ * Escape cancels the capture; it is reserved for pause. The capture state is owned
+ * by SettingsPanel so other controls (RESET DEFAULTS) can lock while it is armed.
+ */
+function KeybindEditor({
+  bindings,
+  capturing,
+  onCaptureChange,
+  onChange,
+}: {
+  bindings: KeyBindings;
+  capturing: BindableAction | null;
+  onCaptureChange: (action: BindableAction | null) => void;
+  onChange: (next: KeyBindings) => void;
+}) {
+  useEffect(() => {
+    if (!capturing) return;
+
+    const assign = (rawCode: string): void => {
+      const next = assignBinding(bindings, capturing, rawCode);
+      if (KEY_ACTIONS.some((def) => next[def.action] !== bindings[def.action])) onChange(next);
+      onCaptureChange(null);
+    };
+
+    const onKeyDown = (event: KeyboardEvent): void => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.code === 'Escape') {
+        onCaptureChange(null);
+        return;
+      }
+      if (event.repeat) return;
+      assign(event.code);
+    };
+
+    const onMouseDown = (event: MouseEvent): void => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.button < 0 || event.button > 4) return;
+      assign(`Mouse${event.button}`);
+    };
+
+    const onContextMenu = (event: MouseEvent): void => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('mousedown', onMouseDown, true);
+    window.addEventListener('contextmenu', onContextMenu, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('mousedown', onMouseDown, true);
+      window.removeEventListener('contextmenu', onContextMenu, true);
+    };
+  }, [capturing, bindings, onChange, onCaptureChange]);
+
+  // Leaving the tab or closing the panel must not leave a capture armed.
+  useEffect(() => () => onCaptureChange(null), [onCaptureChange]);
+
+  return (
+    <div className="keybind-groups">
+      {KEY_ACTION_GROUPS.map((group) => (
+        <div key={group} className="keybind-group">
+          <h3 className="keybind-heading">{group}</h3>
+          {KEY_ACTIONS.filter((def) => def.group === group).map((def) => {
+            const active = capturing === def.action;
+            return (
+              <div key={def.action} className={cn('keybind-row', active && 'is-capturing')}>
+                <div className="keybind-copy">
+                  <span className="keybind-name">{def.label}</span>
+                  <span className="keybind-hint">{def.hint}</span>
+                </div>
+                <button
+                  type="button"
+                  className="keybind-btn"
+                  aria-label={`Change binding for ${def.label}`}
+                  aria-pressed={active}
+                  onClick={() => onCaptureChange(active ? null : def.action)}
+                >
+                  {active ? 'PRESS...' : bindingLabel(bindings[def.action])}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function SettingsPanel() {
   const ui = useUiState();
   useEscapeBack();
   const settings = ui.settings ?? DEFAULT_PLAYER_SETTINGS;
-  const [draft, setDraft] = useState<PlayerSettings>({ ...settings });
+  const [draft, setDraft] = useState<PlayerSettings>({ ...settings, keyBindings: { ...settings.keyBindings } });
+  const [tab, setTab] = useState('combat');
+  const [capturing, setCapturing] = useState<BindableAction | null>(null);
 
   useEffect(() => {
-    setDraft({ ...settings });
+    setDraft({ ...settings, keyBindings: { ...settings.keyBindings } });
   }, [settings]);
 
   const update = (patch: Partial<PlayerSettings>): void => {
@@ -111,12 +216,15 @@ export function SettingsPanel() {
 
   return (
     <section className="screen screen-modal" role="dialog" aria-modal="true" aria-labelledby="panel-title">
-      <div className="modal-card">
+      <div className={cn('modal-card', tab === 'controls' && 'is-wide')}>
         <PanelHeader overline="OPERATOR PREFERENCES" title="SETTINGS" />
-        <Tabs defaultValue="combat" className="settings-tabs">
+        <Tabs value={tab} onValueChange={setTab} className="settings-tabs">
           <TabsList className="settings-tablist">
             <TabsTrigger value="combat" className="settings-tab">
               COMBAT
+            </TabsTrigger>
+            <TabsTrigger value="controls" className="settings-tab">
+              CONTROLS
             </TabsTrigger>
             <TabsTrigger value="display" className="settings-tab">
               DISPLAY
@@ -152,6 +260,32 @@ export function SettingsPanel() {
               hint="Vertical base view. Aiming through the sights narrows the view per weapon."
               onChange={(fov) => update({ fov })}
             />
+          </TabsContent>
+          <TabsContent value="controls">
+            <div className="keybind-toolbar">
+              <span>
+                Click a binding, then press a key or mouse button. A key already in use swaps with the old binding. Esc
+                cancels the capture.
+              </span>
+              <Button
+                variant="outline"
+                className="keybind-reset"
+                disabled={capturing !== null}
+                onClick={() => update({ keyBindings: defaultKeyBindings() })}
+              >
+                RESET DEFAULTS
+              </Button>
+            </div>
+            <KeybindEditor
+              bindings={draft.keyBindings}
+              capturing={capturing}
+              onCaptureChange={setCapturing}
+              onChange={(keyBindings) => update({ keyBindings })}
+            />
+            <p className="keybind-note">
+              Digits 1–9 still pick options in menus, the contract board and squad orders. Mouse look, the wheel and Esc
+              stay fixed. Bindings save with your other settings in this browser.
+            </p>
           </TabsContent>
           <TabsContent value="display">
             <SettingSlider
@@ -196,46 +330,100 @@ export function SettingsPanel() {
   );
 }
 
-const CONTROL_ROWS: Array<{ keys: string[]; text: string }> = [
-  { keys: ['W', 'A', 'S', 'D'], text: 'Move on foot. Vehicles: throttle, brake and steer. Helicopter: forward, back, yaw; Space climbs, C / Ctrl descends.' },
-  { keys: ['Mouse'], text: 'Look and aim. On the tactical map the mouse moves the target cursor.' },
-  { keys: ['LMB', 'RMB'], text: 'Fire / aim down sights. Gunner seat: fire the turret. On the map: LMB sets a waypoint.' },
-  { keys: ['Shift', 'Space'], text: 'Sprint / jump. Space also climbs in the helicopter.' },
-  { keys: ['C', 'Z'], text: 'Crouch / go prone. Lowers noise and visual signature; tall grass hides only a crouched or prone operator. Crouching and prone also tighten spread; prone steadies the M249.' },
-  { keys: ['R', 'B'], text: 'Reload / cycle fire mode. The MP5 also has a 3-round burst setting.' },
-  { keys: ['1', '2', '3', '4', '5'], text: 'MK18 carbine, MP5 SMG, M249 support gun, M40 marksman rifle, M9 sidearm.' },
-  { keys: ['V'], text: 'First-person / third-person camera. Aiming always uses the sights.' },
-  { keys: ['G'], text: 'Throw a fragmentation grenade.' },
-  { keys: ['H'], text: 'Use a medkit.' },
-  { keys: ['E'], text: 'Hold to interact with the generator, terminal or supply cache. Hold at FOB Site A to survey, build modules and repair (progress ticks, a dry click means the stock is short). The generator switch also cuts or restores station power: lit pad areas expose you, darkness conceals you.' },
-  { keys: ['F'], text: 'Enter or exit the nearest vehicle. Land the helicopter before exiting.' },
-  { keys: ['Q'], text: 'Squad orders on foot (then 1–9: follow, hold, move, engage, assault, suppress, flank left, flank right, treat). In a vehicle: switch seat.' },
-  { keys: ['Tab', 'M'], text: 'Tactical map: Tab opens on the player, M opens the full valley. Wheel or minus / plus zooms.' },
-  { keys: ['T'], text: 'Task a Viper 1 gun run on the map cursor, or re-task the waypoint outside the map. Stay 22 m clear.' },
-  { keys: ['I'], text: 'Inventory: switch weapons with 1–5, check ammunition, medical supplies and grenades.' },
-  { keys: ['J'], text: 'Contract board: accept an offer with 1–4. J closes the board.' },
-  { keys: ['L'], text: 'Field journal: events, sector summary and standing. L closes the journal.' },
-  { keys: ['Esc'], text: 'Pause menu: current objective, save, resume, restart, settings, controls, main menu.' },
-];
-
 export function ControlsPanel() {
   useEscapeBack();
+  const ui = useUiState();
+  const bindings = ui.settings?.keyBindings ?? defaultKeyBindings();
+  const key = (action: BindableAction): string => bindingLabel(bindings[action]);
+
+  const rows: Array<{ keys: string[]; text: string }> = [
+    {
+      keys: [key('moveForward'), key('moveLeft'), key('moveBack'), key('moveRight')],
+      text: 'Move on foot. Vehicles: throttle, brake and steer. Helicopter: forward, back, yaw; Jump climbs, Crouch descends.',
+    },
+    {
+      keys: ['MOUSE'],
+      text: 'Look and aim. On the tactical map the mouse moves the target cursor.',
+    },
+    {
+      keys: [key('fire'), key('aim')],
+      text: 'Fire / aim down sights. Gunner seat: fire the turret. On the map: LMB sets a waypoint.',
+    },
+    {
+      keys: [key('steady'), key('sprint'), key('jump')],
+      text: 'Steady aim / sprint / jump. Hold Steady with aim to cut sway, speed up bloom recovery and tighten the cone. Aiming cancels the sprint. Jump also climbs in the helicopter.',
+    },
+    {
+      keys: [key('crouch'), key('prone')],
+      text: 'Crouch / go prone. Lowers noise and visual signature; tall grass hides only a crouched or prone operator. Both tighten spread; prone steadies the M249. Ctrl also crouches and descends when Ctrl is not bound to another action.',
+    },
+    {
+      keys: [key('reload'), key('fireMode')],
+      text: 'Reload / cycle fire mode. MK18 and MP5: AUTO, SEMI, 3-round burst. M249: AUTO, SEMI. M40 and M9: SEMI. SEMI fires one round per press. Burst fires three rounds per press and needs a fresh press for the next burst. AUTO fires while held.',
+    },
+    {
+      keys: [key('weapon1'), key('weapon2'), key('weapon3'), key('weapon4'), key('weapon5')],
+      text: 'MK18 carbine, MP5 SMG, M249 support gun, M40 marksman rifle, M9 sidearm.',
+    },
+    {
+      keys: [key('perspective')],
+      text: 'First-person / third-person camera. Aiming always uses the sights.',
+    },
+    {
+      keys: [key('grenade'), key('medkit')],
+      text: 'Throw a fragmentation grenade / use a medkit.',
+    },
+    {
+      keys: [key('interact')],
+      text: 'Hold to interact with the generator, terminal or supply cache. Hold at FOB Site A to survey, build modules and repair (progress ticks, a dry click means the stock is short). The generator switch also cuts or restores station power: lit pad areas expose you, darkness conceals you.',
+    },
+    {
+      keys: [key('vehicle')],
+      text: 'Enter or exit the nearest vehicle. Land the helicopter before exiting.',
+    },
+    {
+      keys: [key('command')],
+      text: 'Squad orders on foot (then 1–9: follow, hold, move, engage, assault, suppress, flank left, flank right, treat). In a vehicle: switch seat.',
+    },
+    {
+      keys: [key('map'), key('mapFull'), key('zoomOut'), key('zoomIn')],
+      text: 'Tactical map: opens on the player or the full valley. Wheel, the map zoom keys or Numpad - / + change zoom.',
+    },
+    {
+      keys: [key('airSupport')],
+      text: 'Task a Viper 1 gun run on the map cursor, or re-task the waypoint outside the map. Stay 22 m clear.',
+    },
+    {
+      keys: [key('inventory')],
+      text: 'Inventory: switch weapons with the weapon keys, check ammunition, fire modes, medical supplies and grenades.',
+    },
+    {
+      keys: [key('contracts'), key('journal')],
+      text: 'Contract board / field journal. Use 1–4 to accept a contract offer.',
+    },
+    {
+      keys: ['ESC'],
+      text: 'Pause menu: current objective, save, resume, restart, settings, controls, main menu.',
+    },
+  ];
+
   return (
     <section className="screen screen-modal" role="dialog" aria-modal="true" aria-labelledby="panel-title">
       <div className="modal-card is-wide">
         <PanelHeader overline="FIELD MANUAL // INPUT" title="CONTROLS" />
         <div className="controls-grid">
-          {CONTROL_ROWS.map((row) => (
+          {rows.map((row) => (
             <div key={row.text} className="control-row">
               <span className="keys">
-                {row.keys.map((key) => (
-                  <Kbd key={key}>{key}</Kbd>
+                {row.keys.map((label, index) => (
+                  <Kbd key={`${label}-${index}`}>{label}</Kbd>
                 ))}
               </span>
               <p>{row.text}</p>
             </div>
           ))}
         </div>
+        <p className="settings-note">Change any binding in SETTINGS → CONTROLS. Digits 1–9, mouse look, wheel and Esc stay fixed.</p>
         <div className="modal-actions">
           <Button variant="outline" className="menu-btn menu-btn-ghost" onClick={() => uiActions.closePanel()}>
             <ArrowLeft data-icon="inline-start" />

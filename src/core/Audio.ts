@@ -291,6 +291,15 @@ export class AudioSystem {
     this.uiSynth.triggerAttackRelease(440, 0.04, this.uiStart(0.05), 0.16);
   }
 
+  /** Fire-selector detent: two short mechanical clicks, pitched by mode position (0 = first). */
+  fireSelect(position = 0): void {
+    if (!this.started) return;
+    const now = this.uiStart(0.09);
+    const pitch = 250 + (Math.max(0, Math.floor(position)) % 4) * 65;
+    this.uiSynth.triggerAttackRelease(pitch, 0.022, now, 0.22);
+    this.uiSynth.triggerAttackRelease(pitch * 1.6, 0.018, now + 0.032, 0.16);
+  }
+
   // -------------------------------------------------------------------------
   // Combat sounds
   // -------------------------------------------------------------------------

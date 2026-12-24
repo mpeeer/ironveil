@@ -43,13 +43,13 @@ Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operati
 
 - **Island valley and station:** procedural low-poly terrain reworked for a late-afternoon dusk, relay station K-7, helipad, containers and cover, guard towers with searchlights wired to the generator, camouflage nets over the supply point and briefing table, broken dry-stone field walls, farm strips with wheat, telegraph poles with wires, road shoulder and tyre ruts, checkpoint props, CC0 pine and dead trees, rocks, grass, shrubs, stumps and logs, asset crates, barrels, sandbags, generator, terminal, lamps and signs (every barrel and crate is destructible), and a supply cache.
 - **Weapons (keys `1`–`5`):** each weapon has its own procedural first-person model with gloved hands, a role, and its own handling:
-  - **MK18 carbine** — balanced 5.56 mm assault carbine. `AUTO` / `SEMI`.
+  - **MK18 carbine** — balanced 5.56 mm assault carbine. `AUTO` / `SEMI` / `3-RD BURST`.
   - **MP5 submachine gun** — fast 9 mm close-quarter weapon. `AUTO` / `3-RD BURST` / `SEMI`.
-  - **M249 light machine gun** — 100-round belt-fed 5.56 mm support weapon. Steadier when prone, slow to raise.
+  - **M249 light machine gun** — 100-round belt-fed 5.56 mm support weapon. `AUTO` / `SEMI`. Steadier when prone, slow to raise.
   - **M40 marksman rifle** — scoped 7.62 mm bolt rifle. `SEMI`; aiming down sights shows a round scope view with a mil-dot reticle and a zeroing plate.
-  - **M9 sidearm** — quick 9 mm pistol with the fastest raise and reload.
+  - **M9 sidearm** — quick 9 mm pistol with the fastest raise and reload. `SEMI`.
 
-  Recoil climbs with each shot and settles back toward the point of aim after the burst. Spread grows with sustained fire (bloom), movement, jumping and stance. Aiming down sights lines the eye up behind each weapon's sight; on narrow windows the view model scales down and moves toward the centre to stay in frame. Damage falls off with distance on every weapon. Reloads run in stages: magazine out, magazine in, bolt rack, each with its own sound. Firing ejects brass casings and muzzle smoke (neither shows through the scope), with a flash, recoil kick and weapon-specific gunshot audio (plus a kill-confirm tone on a down). `B` changes fire mode, `R` reloads.
+  **Fire modes** (`B` cycles the selector; each change gives a selector click and the mode is saved per weapon): **SEMI** fires one round on each trigger press and ignores a held trigger, so every shot needs a new press. **3-RD BURST** fires three rounds on one press at the weapon's cadence; pulls during a running burst are ignored, so a held or tapped trigger cannot stack bursts, and the next burst needs a fresh press. **AUTO** fires at the weapon's rate of fire while the trigger is held. Recoil climbs with each shot and settles back toward the point of aim after the burst. Spread grows with sustained fire (bloom), movement, jumping and stance. Aiming down sights lines the eye up behind each weapon's sight; on narrow windows the view model scales down and moves toward the centre to stay in frame. **Steady aim**: hold the steady key (`X` by default) while aiming to cut sight sway and breathing by up to 90%, speed up bloom recovery and tighten the cone of fire by up to 40%. Aiming cancels a sprint, so the sights come up even while Shift is held. Damage falls off with distance on every weapon. Reloads run in stages: magazine out, magazine in, bolt rack, each with its own sound. Firing ejects brass casings and muzzle smoke (neither shows through the scope), with a flash, recoil kick and weapon-specific gunshot audio (plus a kill-confirm tone on a down). `R` reloads.
 - **Grenades (`G`):** thrown fragmentation grenades bounce on terrain, explode after a short fuse and hurt everyone and every vehicle in the blast radius. Carry 4; the supply cache refills them.
 - **Ballistics:** simulated projectiles with gravity drop, swept raycasts, surface effects, thin-cover penetration, destructible props, barrel chain reactions and explosions. Vehicle hulls can be shot and destroyed. Player hits on hostiles use three zones: a **head hit kills at once**, whatever the weapon or remaining health; a **torso hit** does normal damage and makes the hostile flinch; a **leg hit** limits mobility. One leg hit makes a hostile limp at half speed. A second leg hit puts it down on one knee: it stays put and keeps firing while it has a target or fresh contact, and crawls at a fifth of its speed when it has to move.
 - **Cameras (`V`):** first-person and third-person on foot (with a visible low-poly operator body). Aiming down sights always uses the sights. Vehicles use a chase camera.
@@ -66,12 +66,14 @@ Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operati
 - **Inventory (`I`):** lists all five weapon slots with magazine and reserve ammo, plus grenades, medkits, health and current vehicle. Keys `1`–`5` switch weapons while it is open.
 - **Valley Relay (the operation):** reach Relay Station K-7, start the station generator, bring the relay online at the terminal, then exfiltrate to the west ridge pickup. `PLAY` on the main menu starts it. The active objective is marked in the world, and its text is on the pause screen (`Esc`) and the tactical map. There is no operation or scenario picker.
 - **Main menu and pause menu:** the main menu is the title and one **PLAY** button. **PLAY** resumes the saved run when a valid save exists and starts a fresh run otherwise. Pause (`Esc`) shows the current objective and has Resume, Save Game, Restart, Settings, Controls and Main Menu, a save status line and a strip of key reminders. The game also autosaves, and a finished run (complete or failed) clears the save slot, so the next PLAY starts fresh.
-- **Settings** (saved in `localStorage`): mouse sensitivity, field of view, invert Y, master volume, sun shadows on/off, render scale 0.5–1.0. Changes apply immediately.
+- **Settings** (saved in `localStorage`): mouse sensitivity, field of view, invert Y, master volume, sun shadows on/off, render scale 0.5–1.0, and a **CONTROLS** tab with every action's key or mouse binding. Click a binding and press a key or mouse button 1–5 to set it; a key already in use swaps with the old binding, Esc cancels, and **RESET DEFAULTS** restores the standard layout (it locks while a capture is armed). Digits `1`–`9` for menus, mouse look, the wheel and Esc stay fixed. Changes apply immediately; the Controls screen and pause key strip show the live bindings.
 - **Day/night cycle and weather:** a full 24-hour day lasts 24 real minutes (`DAY_SECONDS` in `main.ts`). Sun position, sky colours, fog, light intensity and exposure blend through sunrise, day, sunset and night. Stars fade in at night. Weather cycles between clear, hazy and overcast, changing fog density, light and enemy sight range.
 - **Zero-HUD play and menus (React + Tailwind CSS v4 + shadcn/ui):** in play there is no HUD: no objective plate, compass, clock, crosshair, vitals, stealth row, weapon block, vehicle block, interaction prompt, hit marker, kill feed or toast. The screen shows only the 3D world, the weapon viewmodel, the sniper scope overlay (M40), a red damage vignette that pulses at the edges when hit and stays on below 34% health, and a dark edge tint that fades in under suppressive fire (no meter). Information lives in world markers, the tactical map (`Tab`), the inventory (`I`), squad orders (`Q`), the pause screen (current objective, keys) and the after-action report. The main menu is a title screen with one PLAY button; settings, controls, pause and after-action screens, inventory, squad orders and the tactical map are built from shadcn/ui components (`Button`, `Card`, `Badge`, `Progress`, `Tabs`, `Slider`, `Switch`, `Kbd`, `Separator`) over a shared dark dusk-tactical theme. The Three.js engine and gameplay logic stay in plain TypeScript; React reads two small external stores through `useSyncExternalStore`.
 - **Audio:** synthesized footsteps, gunfire, turret and cannon fire, reloads, impacts, explosions, radio cues, wind, engine and rotor loops, panned world gunfire.
 
 ## Controls
+
+Every row below is the default binding. Change any of them in **Settings → CONTROLS**; the Controls screen and pause key strip always show your live bindings. Digits `1`–`9` used inside menus, the contract board and squad orders, mouse look, the wheel, Esc, Numpad `-`/`+` map zoom and `Ctrl` crouch (while Ctrl is not bound to an action) cannot be rebound.
 
 | Input | Action |
 | --- | --- |
@@ -79,11 +81,12 @@ Debug mode: add `?debug=1` to the URL. It skips pointer lock, starts the operati
 | `Mouse` | Look and aim; moves the cursor on the tactical map |
 | Left mouse | Fire / turret fire; on the map: place waypoint |
 | Right mouse | Aim down sights |
-| `Shift` | Sprint (uses stamina) |
+| `Shift` | Sprint while moving on foot (uses stamina). Aiming cancels the sprint |
+| `X` | **Steady aim**: hold with aim (right mouse) to cut sway and breathing, speed up bloom recovery and tighten the spread cone |
 | `Space` | Jump; climb in the helicopter |
 | `C` (or tap `Ctrl`) | Toggle crouch; descend in the helicopter |
 | `Z` | Toggle prone |
-| `R` / `B` | Reload / toggle fire mode |
+| `R` / `B` | Reload / cycle fire mode (`AUTO`, `3-RD BURST`, `SEMI` by weapon) |
 | `1`–`5` | Carbine, SMG, LMG, marksman rifle, sidearm |
 | `G` | Throw a grenade |
 | `V` | First-person / third-person camera |

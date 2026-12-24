@@ -1,6 +1,7 @@
 import { Gamepad2, Play, RotateCcw, Settings, Target } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
+import { bindingLabel, defaultKeyBindings, type KeyBindings } from '@/core/keybinds';
 import { uiActions, useHudState, useUiState } from '../store';
 
 function formatTime(seconds: number): string {
@@ -8,29 +9,35 @@ function formatTime(seconds: number): string {
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }
 
-const KEY_STRIP: Array<{ keys: string[]; label: string }> = [
-  { keys: ['WASD'], label: 'MOVE' },
-  { keys: ['SHIFT'], label: 'SPRINT' },
-  { keys: ['LMB'], label: 'FIRE' },
-  { keys: ['RMB'], label: 'AIM' },
-  { keys: ['R'], label: 'RELOAD' },
-  { keys: ['B'], label: 'FIRE MODE' },
-  { keys: ['G'], label: 'FRAG' },
-  { keys: ['E'], label: 'INTERACT' },
-  { keys: ['C', 'Z'], label: 'STANCE' },
-  { keys: ['V'], label: 'VIEW' },
-  { keys: ['F'], label: 'VEHICLE' },
-  { keys: ['H'], label: 'MEDKIT' },
-  { keys: ['Q'], label: 'ORDERS' },
-  { keys: ['TAB'], label: 'MAP' },
-  { keys: ['I'], label: 'INVENTORY' },
-  { keys: ['J'], label: 'CONTRACTS' },
-  { keys: ['L'], label: 'JOURNAL' },
-  { keys: ['ESC'], label: 'PAUSE' },
-];
+/** Pause-menu key strip, built from the live bindings so it follows any rebinding. */
+function keyStrip(bindings: KeyBindings): Array<{ keys: string[]; label: string }> {
+  const k = (action: keyof KeyBindings): string => bindingLabel(bindings[action]);
+  return [
+    { keys: [k('moveForward'), k('moveLeft'), k('moveBack'), k('moveRight')], label: 'MOVE' },
+    { keys: [k('sprint')], label: 'SPRINT' },
+    { keys: [k('fire')], label: 'FIRE' },
+    { keys: [k('aim')], label: 'AIM' },
+    { keys: [k('steady')], label: 'STEADY' },
+    { keys: [k('reload')], label: 'RELOAD' },
+    { keys: [k('fireMode')], label: 'FIRE MODE' },
+    { keys: [k('grenade')], label: 'FRAG' },
+    { keys: [k('interact')], label: 'INTERACT' },
+    { keys: [k('crouch'), k('prone')], label: 'STANCE' },
+    { keys: [k('perspective')], label: 'VIEW' },
+    { keys: [k('vehicle')], label: 'VEHICLE' },
+    { keys: [k('medkit')], label: 'MEDKIT' },
+    { keys: [k('command')], label: 'ORDERS' },
+    { keys: [k('map')], label: 'MAP' },
+    { keys: [k('inventory')], label: 'INVENTORY' },
+    { keys: [k('contracts')], label: 'CONTRACTS' },
+    { keys: [k('journal')], label: 'JOURNAL' },
+    { keys: ['ESC'], label: 'PAUSE' },
+  ];
+}
 
 export function PauseScreen() {
-  const { pauseReason, saveStatus } = useUiState();
+  const { pauseReason, saveStatus, settings } = useUiState();
+  const strip = keyStrip(settings?.keyBindings ?? defaultKeyBindings());
   const objective = useHudState().snapshot;
   const objectiveIndex = objective ? Math.min(objective.objectiveIndex + 1, Math.max(objective.objectiveTotal, 1)) : 0;
   const objectiveTotal = objective ? Math.max(objective.objectiveTotal, 1) : 0;
@@ -94,11 +101,11 @@ export function PauseScreen() {
         </div>
         {saveStatus && <p className="modal-copy save-status">{saveStatus}</p>}
         <div className="keystrip">
-          {KEY_STRIP.map((item) => (
+          {strip.map((item) => (
             <span key={item.label}>
               <span className="kbd-row">
-                {item.keys.map((key) => (
-                  <Kbd key={key}>{key}</Kbd>
+                {item.keys.map((label, index) => (
+                  <Kbd key={`${label}-${index}`}>{label}</Kbd>
                 ))}
               </span>
               {item.label}
