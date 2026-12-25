@@ -32,6 +32,8 @@ const FOOT_TONES: Record<SurfaceKind, FootTone> = {
   rock: { frequency: 1500, thump: 70 },
   foliage: { frequency: 700, thump: 40 },
   drum: { frequency: 1750, thump: 82 },
+  glass: { frequency: 2400, thump: 92 },
+  fabric: { frequency: 420, thump: 30 },
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -365,6 +367,61 @@ export class AudioSystem {
       thump.dispose();
       panner.dispose();
     }, 1200);
+  }
+
+  /**
+   * Bullet strike or break on thin cover, panned in 3D: a glass crack that
+   * shatters into tinkles, a wood knock and splinter, or a canvas rip.
+   */
+  thinImpact(position: Vector3Like, material: 'glass' | 'wood' | 'fabric', destroyed = false): void {
+    if (!this.started) return;
+    const panner = this.pannerAt(position, 5, 1.15, 85);
+    const now = Tone.now();
+    const extra: Array<{ dispose(): unknown }> = [];
+
+    if (material === 'glass') {
+      const filter = new Tone.Filter(2600, 'highpass').connect(panner);
+      const noise = new Tone.NoiseSynth({
+        noise: { type: 'white' },
+        envelope: { attack: 0.001, decay: destroyed ? 0.2 : 0.045, sustain: 0, release: 0.02 },
+      }).connect(filter);
+      noise.volume.value = destroyed ? -5 : -13;
+      noise.triggerAttackRelease(destroyed ? 0.18 : 0.04, now, destroyed ? 1 : 0.7);
+      extra.push(noise, filter);
+      const tinkles = destroyed ? [2760, 3540, 4310, 5120] : [3600];
+      for (let i = 0; i < tinkles.length; i++) {
+        const ping = new Tone.Synth({ oscillator: { type: 'triangle' } }).connect(panner);
+        ping.volume.value = destroyed ? -12 : -18;
+        ping.triggerAttackRelease(tinkles[i], destroyed ? 0.16 : 0.035, now + i * 0.032, 0.5);
+        extra.push(ping);
+      }
+    } else if (material === 'wood') {
+      const thump = new Tone.MembraneSynth().connect(panner);
+      thump.volume.value = destroyed ? -5 : -11;
+      thump.triggerAttackRelease(destroyed ? 132 : 186, destroyed ? 0.16 : 0.07, now, destroyed ? 0.9 : 0.5);
+      const filter = new Tone.Filter(1400, 'bandpass').connect(panner);
+      const noise = new Tone.NoiseSynth({
+        noise: { type: 'brown' },
+        envelope: { attack: 0.001, decay: destroyed ? 0.16 : 0.045, sustain: 0, release: 0.02 },
+      }).connect(filter);
+      noise.volume.value = destroyed ? -8 : -15;
+      noise.triggerAttackRelease(destroyed ? 0.14 : 0.04, now, 0.8);
+      extra.push(thump, filter, noise);
+    } else {
+      const filter = new Tone.Filter(900, 'bandpass').connect(panner);
+      const noise = new Tone.NoiseSynth({
+        noise: { type: 'pink' },
+        envelope: { attack: 0.004, decay: destroyed ? 0.24 : 0.06, sustain: 0, release: 0.04 },
+      }).connect(filter);
+      noise.volume.value = destroyed ? -7 : -14;
+      noise.triggerAttackRelease(destroyed ? 0.22 : 0.055, now, 0.8);
+      extra.push(filter, noise);
+    }
+
+    window.setTimeout(() => {
+      for (const node of extra) node.dispose();
+      panner.dispose();
+    }, 1100);
   }
 
   /** Confirmation blip when a player round hits a hostile. */

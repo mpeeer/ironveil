@@ -28,7 +28,9 @@ export type SurfaceKind =
   | 'hesco'
   | 'rock'
   | 'foliage'
-  | 'drum';
+  | 'drum'
+  | 'glass'
+  | 'fabric';
 
 export type InteractableKind = 'generator' | 'terminal' | 'supply';
 
@@ -40,7 +42,10 @@ export type PropKind =
   | 'rock'
   | 'generator'
   | 'terminal'
-  | 'supply';
+  | 'supply'
+  | 'glass'
+  | 'panel'
+  | 'tarp';
 
 export interface Vector3Like {
   x: number;

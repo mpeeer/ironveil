@@ -120,6 +120,9 @@ interface Palette {
   stone: THREE.MeshStandardMaterial;
   stoneDark: THREE.MeshStandardMaterial;
   steel: THREE.MeshStandardMaterial;
+  glass: THREE.MeshStandardMaterial;
+  plywood: THREE.MeshStandardMaterial;
+  canvas: THREE.MeshStandardMaterial;
 }
 
 export type PropColliderSpec =
@@ -133,6 +136,38 @@ export interface EnvironmentBuildState {
   props: Record<string, { destroyed: boolean; hp: number }>;
 }
 
+type ThinMaterial = 'glass' | 'plywood' | 'canvas';
+
+/** Snapshot of one thin breakaway object (glass pane, plywood panel or canvas sheet). */
+export interface ThinPropState {
+  id: string;
+  kind: PropKind;
+  surface: SurfaceKind;
+  hp: number;
+  maxHp: number;
+  destroyed: boolean;
+  decals: number;
+}
+
+interface FlutterState {
+  mesh: THREE.Mesh;
+  base: Float32Array;
+  phase: number;
+  halfHeight: number;
+  /** Decays to zero; strikes and blasts make the sheet swing. */
+  kick: number;
+}
+
+interface DebrisPiece {
+  mesh: THREE.Mesh;
+  velocity: THREE.Vector3;
+  spin: number;
+  life: number;
+  maxLife: number;
+  gravity: number;
+  landed: boolean;
+}
+
 export interface WorldProp {
   id: string;
   kind: PropKind;
@@ -144,6 +179,10 @@ export interface WorldProp {
   destroyed: boolean;
   position: Vector3Like;
   surface: SurfaceKind;
+  /** Local-space holder for bullet-hole, crack and rip decals (created on the first strike). */
+  decals?: THREE.Group;
+  /** Canvas sheets flutter in the wind and swing after strikes; other props have none. */
+  flutter?: FlutterState;
 }
 
 interface BoxSpec {
@@ -198,6 +237,88 @@ function rotatePoint(cx: number, cz: number, lx: number, lz: number, rotY: numbe
   return { x: cx + cos * lx + sin * lz, z: cz - sin * lx + cos * lz };
 }
 
+/** Thin objects that rounds punch through and that break easily. */
+function isThinPropKind(kind: PropKind): boolean {
+  return kind === 'glass' || kind === 'panel' || kind === 'tarp';
+}
+
+const UNIT_Z = new THREE.Vector3(0, 0, 1);
+/** Upper bound on strike decals per prop, so sustained fire cannot grow draw calls without limit. */
+const MAX_PROP_DECALS = 10;
+/** Upper bound on loose shards, splinters and cloth scraps in the scene. */
+const MAX_DEBRIS = 90;
+
+/** Procedural decal texture: a ragged bullet hole or a spider-web glass crack (white on alpha). */
+function makeDecalTexture(kind: 'hole' | 'crack'): THREE.CanvasTexture {
+  const size = 96;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const c = size / 2;
+    if (kind === 'hole') {
+      // Pale splintered rim around a dark core, so the hole reads on dark wood and canvas.
+      const core = ctx.createRadialGradient(c, c, 1, c, c, size * 0.38);
+      core.addColorStop(0, 'rgba(214,196,158,1)');
+      core.addColorStop(0.75, 'rgba(198,178,138,0.9)');
+      core.addColorStop(1, 'rgba(198,178,138,0)');
+      ctx.fillStyle = core;
+      ctx.beginPath();
+      ctx.arc(c, c, size * 0.38, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(206,188,150,0.92)';
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * Math.PI * 2 + 0.35;
+        const r = size * (0.28 + ((i * 37) % 11) / 40);
+        ctx.beginPath();
+        ctx.arc(c + Math.cos(a) * r, c + Math.sin(a) * r, size * (0.04 + ((i * 13) % 5) / 100), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const hole = ctx.createRadialGradient(c, c, 1, c, c, size * 0.24);
+      hole.addColorStop(0, 'rgba(10,8,6,1)');
+      hole.addColorStop(0.6, 'rgba(16,12,9,1)');
+      hole.addColorStop(0.86, 'rgba(16,12,9,0.85)');
+      hole.addColorStop(1, 'rgba(16,12,9,0)');
+      ctx.fillStyle = hole;
+      ctx.beginPath();
+      ctx.arc(c, c, size * 0.24, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 11; i++) {
+        const a = (i / 11) * Math.PI * 2 + (i % 3) * 0.14;
+        const len = size * (0.26 + ((i * 29) % 9) / 18);
+        ctx.lineWidth = i % 2 === 0 ? 2.2 : 1.3;
+        ctx.beginPath();
+        ctx.moveTo(c, c);
+        const mx = c + Math.cos(a) * len * 0.5;
+        const my = c + Math.sin(a) * len * 0.5;
+        ctx.lineTo(mx + Math.cos(a + 0.22) * len * 0.06, my + Math.sin(a + 0.22) * len * 0.06);
+        ctx.lineTo(c + Math.cos(a - 0.07) * len, c + Math.sin(a - 0.07) * len);
+        ctx.stroke();
+      }
+      for (const ring of [0.2, 0.35, 0.44]) {
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        for (let i = 0; i <= 11; i++) {
+          const a = (i / 11) * Math.PI * 2;
+          const r = size * ring * (0.88 + ((i * 7) % 5) / 26);
+          const x = c + Math.cos(a) * r;
+          const y = c + Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 /**
  * Procedural low-poly valley, the relay station, cover, destructible props and
  * interactive station hardware. It contributes all static colliders to Physics
@@ -221,6 +342,15 @@ export class Environment {
   private readonly helipadY: number;
   private readonly reserved: Array<{ x: number; z: number; r: number }> = [];
   private readonly props = new Map<string, WorldProp>();
+  /** Shared resources for strike decals (holes, cracks, rips) attached to props. */
+  private readonly decalGeometry = new THREE.PlaneGeometry(1, 1);
+  private holeDecalMat: THREE.MeshBasicMaterial | null = null;
+  private crackDecalMat: THREE.MeshBasicMaterial | null = null;
+  private readonly decalRandom = mulberry32(0x51a7e);
+  /** Loose shards, splinters and cloth scraps thrown out when a thin prop breaks. */
+  private readonly debris: DebrisPiece[] = [];
+  private readonly shardGeometry = new THREE.TetrahedronGeometry(1, 0);
+  private shardMats: { glass: THREE.Material; wood: THREE.Material; fabric: THREE.Material } | null = null;
   private readonly stationLights: THREE.PointLight[] = [];
   /** Ground-plane concealment from bushes, wheat, tall grass, tree canopies and camo nets. */
   private readonly foliageZones: FoliageZone[] = [];
@@ -304,6 +434,7 @@ export class Environment {
     this.buildRoad();
     this.buildStation();
     this.buildCovers();
+    this.buildBreakawayObjects();
     this.buildSupplyCache();
     this.buildHelipad();
     this.buildStagingCamp();
@@ -397,6 +528,26 @@ export class Environment {
       stone: std(0x817b6d, 0.98),
       stoneDark: std(0x676156, 0.98),
       steel: std(0x343a3d, 0.6, 0.35),
+      glass: new THREE.MeshStandardMaterial({
+        color: 0xcfe6ea,
+        roughness: 0.08,
+        metalness: 0.1,
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        emissive: 0x2c4046,
+        emissiveIntensity: 0.35,
+        flatShading: true,
+      }),
+      plywood: std(0xa27e4d, 0.93),
+      canvas: new THREE.MeshStandardMaterial({
+        color: 0x76744e,
+        roughness: 0.99,
+        metalness: 0,
+        side: THREE.DoubleSide,
+        flatShading: true,
+      }),
     };
   }
 
@@ -672,8 +823,26 @@ export class Environment {
   private buildStation(): void {
     const b = this.stationY;
 
-    // Command post: three concrete walls, a roof and two open-front posts.
-    this.addBox({ x: 0, z: -30.55, w: 15.2, h: 4.0, d: 0.5, baseY: b, material: this.mats.concrete, surface: 'concrete' });
+    // Command post: concrete walls with two glass windows in the rear wall, a roof and two open-front posts.
+    this.addBox({ x: -6.25, z: -30.55, w: 2.7, h: 4.0, d: 0.5, baseY: b, material: this.mats.concrete, surface: 'concrete' });
+    this.addBox({ x: 0, z: -30.55, w: 4.6, h: 4.0, d: 0.5, baseY: b, material: this.mats.concrete, surface: 'concrete' });
+    this.addBox({ x: 6.25, z: -30.55, w: 2.7, h: 4.0, d: 0.5, baseY: b, material: this.mats.concrete, surface: 'concrete' });
+    for (const wx of [-3.6, 3.6]) {
+      // Sill below and lintel above each window opening; a glass pane fills the gap.
+      this.addBox({ x: wx, z: -30.55, w: 2.6, h: 1.15, d: 0.5, baseY: b, material: this.mats.concrete, surface: 'concrete' });
+      this.addBox({ x: wx, z: -30.55, w: 2.6, h: 1.25, d: 0.5, baseY: b, y: 2.75, material: this.mats.concrete, surface: 'concrete' });
+      this.addBreakaway({
+        id: `window-post-${wx < 0 ? 'w' : 'e'}`,
+        x: wx,
+        z: -30.55,
+        baseY: b,
+        width: 2.6,
+        height: 1.6,
+        bottom: 1.15,
+        material: 'glass',
+        frame: 'none',
+      });
+    }
     this.addBox({ x: -7.35, z: -27.3, w: 0.5, h: 4.0, d: 6.5, baseY: b, material: this.mats.concrete, surface: 'concrete' });
     this.addBox({ x: 7.35, z: -27.3, w: 0.5, h: 4.0, d: 6.5, baseY: b, material: this.mats.concrete, surface: 'concrete' });
     this.addBox({ x: 0, z: -27.3, w: 16.0, h: 0.45, d: 7.6, baseY: b, y: 4.0, material: this.mats.roof, surface: 'metal' });
@@ -998,6 +1167,237 @@ export class Environment {
     this.crateStack('crate-pad', -8.6, -13.2, 1, 0.2);
     this.addBarrel('barrel-pad-a', 8.9, -22.7);
     this.addBarrel('barrel-pad-b', 9.45, -22.15);
+  }
+
+  // -------------------------------------------------------------------------
+  // Thin breakaway objects: glass panes, plywood panels and canvas sheets
+  // -------------------------------------------------------------------------
+
+  /**
+   * Places the free-standing thin objects: a steel-framed glass wind screen on
+   * the pad, a plywood hoarding at the checkpoint and two canvas wind breaks.
+   * The command post windows are built with the station walls.
+   */
+  private buildBreakawayObjects(): void {
+    // Glass wind screen on the west side of the pad: two steel-framed panes.
+    const screenX = -12.4;
+    const screenZ = -13.4;
+    const screenRot = Math.PI / 2;
+    for (const side of [-1, 1]) {
+      const p = rotatePoint(screenX, screenZ, side * 1.0, 0, screenRot);
+      this.addBreakaway({
+        id: `glass-screen-${side < 0 ? 's' : 'n'}`,
+        x: p.x,
+        z: p.z,
+        width: 1.9,
+        height: 2.05,
+        bottom: 0.2,
+        material: 'glass',
+        rotY: screenRot,
+        frame: 'steel',
+      });
+    }
+    this.reserve(screenX, screenZ, 2.8);
+
+    // Plywood hoarding by the approach checkpoint: two timber-framed panels.
+    // Kept clear of both convoy routes: route_k7_south runs about 2.6 m south-east of here.
+    const hoardX = -6.9;
+    const hoardZ = 40.0;
+    const hoardRot = 0.22;
+    for (const side of [-1, 1]) {
+      const p = rotatePoint(hoardX, hoardZ, side * 0.9, 0, hoardRot);
+      this.addBreakaway({
+        id: `plywood-checkpoint-${side < 0 ? 'w' : 'e'}`,
+        x: p.x,
+        z: p.z,
+        width: 1.7,
+        height: 2.0,
+        bottom: 0.14,
+        material: 'plywood',
+        rotY: hoardRot,
+        frame: 'timber',
+      });
+    }
+    this.reserve(hoardX, hoardZ, 2.4);
+
+    // Canvas wind breaks: one beside the road at the staging camp, one by the helipad.
+    this.addBreakaway({
+      id: 'tarp-staging',
+      x: -3.9,
+      z: 60.0,
+      width: 3.0,
+      height: 1.85,
+      bottom: 0.4,
+      material: 'canvas',
+      rotY: Math.PI / 2 + 0.06,
+      frame: 'poles',
+      reserveRadius: 2.0,
+    });
+    this.addBreakaway({
+      id: 'tarp-helipad',
+      x: -20.6,
+      z: 1.2,
+      width: 2.8,
+      height: 1.75,
+      bottom: 0.4,
+      material: 'canvas',
+      rotY: 1.1,
+      frame: 'poles',
+      reserveRadius: 2.0,
+    });
+  }
+
+  /**
+   * Adds a thin object that rounds pass through. The fill (glass, plywood or
+   * canvas) is the destructible prop; the frame around it stays in the world
+   * when the fill breaks, leaving an open gap for sight and movement.
+   */
+  private addBreakaway(opts: {
+    id: string;
+    x: number;
+    z: number;
+    width: number;
+    height: number;
+    material: ThinMaterial;
+    rotY?: number;
+    baseY?: number;
+    /** Height of the bottom edge above the base. */
+    bottom?: number;
+    frame?: 'steel' | 'timber' | 'poles' | 'none';
+    reserveRadius?: number;
+  }): WorldProp {
+    const rotY = opts.rotY ?? 0;
+    const base = opts.baseY ?? this.heightAt(opts.x, opts.z);
+    const bottom = opts.bottom ?? 0.12;
+    const w = opts.width;
+    const h = opts.height;
+    const centerY = base + bottom + h * 0.5;
+    const material = opts.material;
+    const surface: SurfaceKind = material === 'glass' ? 'glass' : material === 'canvas' ? 'fabric' : 'wood';
+    const kind: PropKind = material === 'glass' ? 'glass' : material === 'canvas' ? 'tarp' : 'panel';
+    const thickness = material === 'canvas' ? 0.03 : material === 'glass' ? 0.035 : 0.04;
+    const hp = material === 'glass' ? 55 : material === 'plywood' ? 50 : 38;
+
+    const holder = new THREE.Group();
+    holder.position.set(opts.x, centerY, opts.z);
+    holder.rotation.y = rotY;
+
+    let flutter: FlutterState | undefined;
+    if (material === 'canvas') {
+      const geometry = new THREE.PlaneGeometry(w - 0.14, h, 6, 4);
+      const pos = geometry.getAttribute('position') as THREE.BufferAttribute;
+      flutter = {
+        mesh: new THREE.Mesh(geometry, this.mats.canvas),
+        base: new Float32Array(pos.array),
+        phase: (opts.x * 0.7 + opts.z * 0.3) % 6.28,
+        halfHeight: h * 0.5,
+        kick: 0,
+      };
+      flutter.mesh.castShadow = true;
+      flutter.mesh.receiveShadow = true;
+      holder.add(flutter.mesh);
+    } else {
+      const fill = this.boxMesh(w, h, thickness, material === 'glass' ? this.mats.glass : this.mats.plywood);
+      fill.castShadow = material !== 'glass';
+      fill.receiveShadow = material !== 'glass';
+      holder.add(fill);
+    }
+    this.group.add(holder);
+
+    const frameStyle = opts.frame ?? (material === 'glass' ? 'steel' : material === 'plywood' ? 'timber' : 'poles');
+    this.buildBreakawayFrame(frameStyle, opts.x, base, opts.z, w, h, bottom, rotY);
+
+    const handle = this.physics.createStaticBox(
+      { x: opts.x, y: centerY, z: opts.z },
+      { x: w * 0.5, y: h * 0.5, z: thickness * 0.5 },
+      { rotationY: rotY, surface, kind: 'prop', propId: opts.id },
+    );
+    const prop: WorldProp = {
+      id: opts.id,
+      kind,
+      mesh: holder,
+      colliderHandle: handle,
+      colliderSpec: {
+        type: 'box',
+        halfExtents: { x: w * 0.5, y: h * 0.5, z: thickness * 0.5 },
+        rotationY: rotY,
+      },
+      hp,
+      maxHp: hp,
+      destroyed: false,
+      position: { x: opts.x, y: centerY, z: opts.z },
+      surface,
+    };
+    if (flutter) prop.flutter = flutter;
+    this.props.set(opts.id, prop);
+    if (opts.reserveRadius) this.reserve(opts.x, opts.z, opts.reserveRadius);
+    return prop;
+  }
+
+  /** Static posts, rails and braces around a breakaway fill; they survive when the fill breaks. */
+  private buildBreakawayFrame(
+    style: 'steel' | 'timber' | 'poles' | 'none',
+    x: number,
+    base: number,
+    z: number,
+    w: number,
+    h: number,
+    bottom: number,
+    rotY: number,
+  ): void {
+    if (style === 'none') return;
+    const g = new THREE.Group();
+    g.name = 'breakaway-frame';
+    g.position.set(x, base, z);
+    g.rotation.y = rotY;
+    const add = (sw: number, sh: number, sd: number, mat: THREE.Material, px: number, py: number, pz = 0): void => {
+      const mesh = this.boxMesh(sw, sh, sd, mat);
+      mesh.position.set(px, py, pz);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      g.add(mesh);
+    };
+    const top = bottom + h;
+
+    if (style === 'steel') {
+      const mat = this.mats.metalDark;
+      const post = 0.085;
+      const postH = top + 0.2;
+      for (const side of [-1, 1]) {
+        const px = side * (w * 0.5 + post * 0.5);
+        add(post, postH, post, mat, px, postH * 0.5);
+        add(0.26, 0.035, 0.26, mat, px, 0.018);
+      }
+      add(w + post * 2, 0.09, 0.1, mat, 0, top + 0.045);
+      add(w + post * 2, 0.07, 0.1, mat, 0, bottom - 0.035);
+      // One flat mullion bar sits just behind the glass and divides the pane in half.
+      add(0.05, h, 0.06, mat, 0, bottom + h * 0.5, -0.05);
+    } else if (style === 'timber') {
+      const mat = this.mats.pole;
+      const post = 0.11;
+      const postH = top + 0.16;
+      for (const side of [-1, 1]) {
+        add(post, postH, post, mat, side * (w * 0.5 + post * 0.4), postH * 0.5);
+      }
+      add(w + post * 2.2, 0.1, 0.09, mat, 0, bottom - 0.05);
+      add(w + post * 2.2, 0.1, 0.09, mat, 0, top + 0.05);
+      // Diagonal brace nailed across the back of the panel.
+      const brace = this.boxMesh(Math.hypot(w, h) * 0.92, 0.085, 0.06, this.mats.plywood);
+      brace.position.set(0, bottom + h * 0.5, -0.058);
+      brace.rotation.z = Math.atan2(h, w);
+      brace.castShadow = true;
+      g.add(brace);
+    } else {
+      const mat = this.mats.pole;
+      const post = 0.085;
+      const postH = top + 0.34;
+      for (const side of [-1, 1]) {
+        add(post, postH, post, mat, side * (w * 0.5 + 0.02), postH * 0.5);
+      }
+      // Top bar the canvas hangs from.
+      add(w + 0.36, 0.075, 0.075, mat, 0, top + 0.035);
+    }
+    this.group.add(g);
   }
 
   private hesco(x: number, z: number, rotY = 0): void {
@@ -2011,6 +2411,9 @@ export class Environment {
       this.waypointDiamond.position.y = 2.3 + 0.1 * Math.sin(time * 2.8);
       this.waypointBeamMat.opacity = 0.18 + 0.07 * Math.sin(time * 3.6);
     }
+
+    this.updateFlutter(dt, time);
+    this.updateDebris(dt);
   }
 
   // -------------------------------------------------------------------------
@@ -2036,7 +2439,7 @@ export class Environment {
     return this.interactables.find((item) => item.id === id);
   }
 
-  /** Read-only lookup used by ballistics to identify barrels and crates. */
+  /** Read-only lookup used by ballistics to identify barrels, crates and thin objects. */
   getProp(id: string): WorldProp | null {
     return this.props.get(id) ?? null;
   }
@@ -2093,6 +2496,92 @@ export class Environment {
     return destroyed;
   }
 
+  /**
+   * Damages thin breakaway props (glass panes, plywood panels, canvas sheets)
+   * inside a blast radius and returns the ones destroyed. Every blast calls
+   * this, even when it leaves heavy crates and barrels alone.
+   */
+  damageBreakawaysInRadius(center: Vector3Like, radius: number, damage: number): WorldProp[] {
+    const destroyed: WorldProp[] = [];
+    for (const prop of this.props.values()) {
+      if (prop.destroyed || !isThinPropKind(prop.kind)) continue;
+      const d = Math.hypot(prop.position.x - center.x, prop.position.z - center.z);
+      if (d > radius) continue;
+      // A near miss still cracks a pane or tugs a sheet; the yield grows toward the centre.
+      const yieldDamage = damage * (0.6 + 0.4 * (1 - d / radius));
+      if (prop.flutter) prop.flutter.kick = Math.min(2.4, prop.flutter.kick + 1.3 * (1 - d / radius));
+      if (this.damageProp(prop.id, yieldDamage)) destroyed.push(prop);
+    }
+    return destroyed;
+  }
+
+  /**
+   * Marks a round strike on a prop: a dark bullet hole in wood, steel or canvas,
+   * or a crack in glass. Canvas sheets also swing from the hit. Decals live in
+   * the prop's local space, so they follow it and vanish when it breaks.
+   */
+  strikeProp(id: string, point: Vector3Like, normal: Vector3Like, surface: SurfaceKind): void {
+    const prop = this.props.get(id);
+    if (!prop || prop.destroyed) return;
+    this.ensureDecalMaterials();
+    const crack = surface === 'glass';
+    const material = crack ? this.crackDecalMat : this.holeDecalMat;
+    if (!material) return;
+
+    let group = prop.decals;
+    if (!group) {
+      group = new THREE.Group();
+      group.name = 'strike-decals';
+      prop.mesh.add(group);
+      prop.decals = group;
+    }
+    // Recycle the oldest mark so sustained fire cannot grow draw calls without limit.
+    while (group.children.length >= MAX_PROP_DECALS) group.remove(group.children[0]);
+
+    prop.mesh.updateMatrixWorld(true);
+    const worldQuat = new THREE.Quaternion();
+    prop.mesh.getWorldQuaternion(worldQuat);
+    const localNormal = new THREE.Vector3(normal.x, normal.y, normal.z);
+    if (localNormal.lengthSq() < 1e-6) localNormal.set(0, 0, 1);
+    localNormal.normalize().applyQuaternion(worldQuat.invert());
+    const localPoint = new THREE.Vector3(point.x, point.y, point.z);
+    prop.mesh.worldToLocal(localPoint);
+
+    const decal = new THREE.Mesh(this.decalGeometry, material);
+    const rnd = this.decalRandom;
+    const size = crack ? 0.46 + rnd() * 0.22 : surface === 'fabric' ? 0.1 + rnd() * 0.05 : 0.12 + rnd() * 0.06;
+    decal.quaternion.setFromUnitVectors(UNIT_Z, localNormal);
+    decal.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(UNIT_Z, rnd() * Math.PI * 2));
+    decal.position.copy(localPoint).addScaledVector(localNormal, 0.009);
+    decal.scale.setScalar(size);
+    decal.renderOrder = 3;
+    group.add(decal);
+
+    if (prop.flutter) {
+      prop.flutter.kick = Math.min(2.4, prop.flutter.kick + 0.9);
+      // The sheet swings, so remember the rest depth and let updateFlutter move the decal with it.
+      decal.userData.baseZ = decal.position.z;
+    }
+  }
+
+  /** Debug/test helper: state of the thin breakaway objects. */
+  getThinPropStates(): ThinPropState[] {
+    const list: ThinPropState[] = [];
+    for (const prop of this.props.values()) {
+      if (!isThinPropKind(prop.kind)) continue;
+      list.push({
+        id: prop.id,
+        kind: prop.kind,
+        surface: prop.surface,
+        hp: Math.round(prop.hp * 10) / 10,
+        maxHp: prop.maxHp,
+        destroyed: prop.destroyed,
+        decals: prop.decals?.children.length ?? 0,
+      });
+    }
+    return list;
+  }
+
   /** Save hook: static build state that differs from the fresh world. */
   getBuildState(): EnvironmentBuildState {
     const props: Record<string, { destroyed: boolean; hp: number }> = {};
@@ -2130,12 +2619,199 @@ export class Environment {
     }
   }
 
-  private destroyPropNode(prop: WorldProp): void {
+  private ensureDecalMaterials(): void {
+    if (this.holeDecalMat) return;
+    this.holeDecalMat = new THREE.MeshBasicMaterial({
+      map: makeDecalTexture('hole'),
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.97,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+    this.crackDecalMat = new THREE.MeshBasicMaterial({
+      map: makeDecalTexture('crack'),
+      color: 0xdff3fa,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+  }
+
+  private ensureShardMaterials(): void {
+    if (this.shardMats) return;
+    this.shardMats = {
+      glass: new THREE.MeshStandardMaterial({
+        color: 0xcfe9ee,
+        roughness: 0.2,
+        metalness: 0.1,
+        transparent: true,
+        opacity: 0.72,
+        flatShading: true,
+      }),
+      wood: new THREE.MeshStandardMaterial({ color: 0x9c7848, roughness: 0.95, metalness: 0, flatShading: true }),
+      fabric: new THREE.MeshStandardMaterial({
+        color: 0x74724c,
+        roughness: 1,
+        metalness: 0,
+        side: THREE.DoubleSide,
+        flatShading: true,
+      }),
+    };
+  }
+
+  private clearDecals(prop: WorldProp): void {
+    if (prop.decals) prop.decals.clear();
+  }
+
+  private clearDebris(): void {
+    for (const piece of this.debris) this.group.remove(piece.mesh);
+    this.debris.length = 0;
+  }
+
+  /** Throws shards, splinters or cloth scraps outward from a breaking thin prop. */
+  private spawnDebris(prop: WorldProp): void {
+    const material: 'glass' | 'wood' | 'fabric' | null =
+      prop.kind === 'glass' ? 'glass' : prop.kind === 'tarp' ? 'fabric' : prop.kind === 'panel' ? 'wood' : null;
+    if (!material) return;
+    this.ensureShardMaterials();
+    const mats = this.shardMats;
+    if (!mats) return;
+    const count = material === 'glass' ? 16 : material === 'wood' ? 10 : 8;
+    for (let i = 0; i < count; i++) {
+      if (this.debris.length >= MAX_DEBRIS) {
+        const oldest = this.debris.shift();
+        if (oldest) this.group.remove(oldest.mesh);
+      }
+      const mesh = new THREE.Mesh(this.shardGeometry, mats[material]);
+      const spread = material === 'glass' ? 0.9 : 0.65;
+      mesh.position.set(
+        prop.position.x + (Math.random() - 0.5) * spread * 1.6,
+        prop.position.y + (Math.random() - 0.5) * spread,
+        prop.position.z + (Math.random() - 0.5) * spread * 1.6,
+      );
+      const s = material === 'glass' ? 0.055 + Math.random() * 0.06 : 0.045 + Math.random() * 0.05;
+      mesh.scale.set(s, s * (material === 'fabric' ? 0.25 : 0.4), s * 0.75);
+      mesh.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
+      this.group.add(mesh);
+      const away = 1.4 + Math.random() * 2.2;
+      const angle = Math.random() * Math.PI * 2;
+      this.debris.push({
+        mesh,
+        velocity: new THREE.Vector3(
+          Math.cos(angle) * away,
+          (material === 'fabric' ? 0.5 : 1.1) + Math.random() * 2.0,
+          Math.sin(angle) * away,
+        ),
+        spin: (Math.random() - 0.5) * 9,
+        life: 0,
+        maxLife: material === 'fabric' ? 2.8 : 2.2,
+        gravity: material === 'fabric' ? 2.3 : 9.81,
+        landed: false,
+      });
+    }
+  }
+
+  private updateDebris(dt: number): void {
+    for (let i = this.debris.length - 1; i >= 0; i--) {
+      const piece = this.debris[i];
+      piece.life += dt;
+      if (piece.life >= piece.maxLife) {
+        this.group.remove(piece.mesh);
+        this.debris.splice(i, 1);
+        continue;
+      }
+      if (!piece.landed && dt > 0) {
+        piece.velocity.y -= piece.gravity * dt;
+        if (piece.gravity < 5) {
+          // Cloth scraps flutter sideways while they fall.
+          piece.velocity.x += Math.sin(piece.life * 5.2 + piece.spin) * 1.6 * dt;
+          piece.velocity.z += Math.cos(piece.life * 4.4 + piece.spin) * 1.6 * dt;
+        }
+        const nx = piece.mesh.position.x + piece.velocity.x * dt;
+        const ny = piece.mesh.position.y + piece.velocity.y * dt;
+        const nz = piece.mesh.position.z + piece.velocity.z * dt;
+        const ground = this.heightAt(nx, nz) + 0.03;
+        if (ny <= ground) {
+          piece.landed = true;
+          piece.mesh.position.set(nx, ground, nz);
+          piece.velocity.set(0, 0, 0);
+          piece.mesh.rotation.x = -Math.PI / 2 + (Math.random() - 0.5) * 0.5;
+        } else {
+          piece.mesh.position.set(nx, ny, nz);
+          piece.mesh.rotation.x += piece.spin * dt;
+          piece.mesh.rotation.z += piece.spin * 0.6 * dt;
+        }
+      }
+      // Shrink away over the final half second.
+      const left = piece.maxLife - piece.life;
+      if (left < 0.5) piece.mesh.scale.multiplyScalar(Math.max(0.1, 1 - dt * 4));
+    }
+  }
+
+  /** Depth of the cloth wave (holder-local metres) at a sheet point for the current wind and kick. */
+  private flutterWave(flutter: FlutterState, bx: number, by: number, time: number): number {
+    const hh = flutter.halfHeight;
+    // 0 at the top bar, 1 at the free bottom edge.
+    const hang = Math.min(1, Math.max(0, (hh - by) / (hh * 2)));
+    const weight = 0.15 + 0.85 * hang;
+    const amp = 0.04 * (1 + flutter.kick * 1.7);
+    const wave =
+      Math.sin(time * 1.9 + bx * 1.5 + by * 1.2 + flutter.phase) * 0.7 +
+      Math.sin(time * 3.4 + bx * 2.7 + flutter.phase * 1.7) * 0.3;
+    return amp * weight * wave;
+  }
+
+  /** Canvas sheets ripple in the wind; the sway grows for a moment after strikes and blasts. */
+  private updateFlutter(dt: number, time: number): void {
+    for (const prop of this.props.values()) {
+      const flutter = prop.flutter;
+      if (!flutter || prop.destroyed) continue;
+      flutter.kick = Math.max(0, flutter.kick - dt * 1.6);
+      const attr = flutter.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      const base = flutter.base;
+      const amp = 0.04 * (1 + flutter.kick * 1.7);
+      const hh = flutter.halfHeight;
+      for (let i = 0; i < arr.length; i += 3) {
+        const bx = base[i];
+        const by = base[i + 1];
+        const hang = Math.min(1, Math.max(0, (hh - by) / (hh * 2)));
+        const weight = 0.15 + 0.85 * hang;
+        arr[i] = bx + amp * 0.22 * weight * Math.sin(time * 1.2 + by * 1.8 + flutter.phase);
+        arr[i + 1] = by;
+        arr[i + 2] = base[i + 2] + this.flutterWave(flutter, bx, by, time);
+      }
+      attr.needsUpdate = true;
+      flutter.mesh.geometry.computeVertexNormals();
+
+      // Rip decals ride the cloth, so they stay on the sheet while it swings.
+      const decals = prop.decals;
+      if (decals && decals.children.length > 0) {
+        for (const decal of decals.children) {
+          const baseZ = decal.userData.baseZ as number | undefined;
+          if (baseZ === undefined) continue;
+          decal.position.z = baseZ + this.flutterWave(flutter, decal.position.x, decal.position.y, time);
+        }
+      }
+    }
+  }
+
+  private destroyPropNode(prop: WorldProp, react = false): void {
     prop.destroyed = true;
     const handle = prop.colliderHandle;
     prop.colliderHandle = null;
     if (handle !== null) this.physics.removeCollider(handle);
     this.group.remove(prop.mesh);
+    this.clearDecals(prop);
+    if (prop.flutter) prop.flutter.kick = 0;
+    // Debris only flies for a live break; loading a saved broken prop stays quiet.
+    if (react) this.spawnDebris(prop);
   }
 
   private restorePropNode(prop: WorldProp): void {
@@ -2163,7 +2839,7 @@ export class Environment {
     prop.hp -= Math.max(0, amount);
     if (prop.hp > 0) return false;
 
-    this.destroyPropNode(prop);
+    this.destroyPropNode(prop, true);
     return true;
   }
 
@@ -2175,13 +2851,16 @@ export class Environment {
     this.marker.visible = false;
     this.waypoint.visible = false;
 
-    // Rebuild destroyed crates and barrels: same mesh, fresh HP, recreated collider.
+    // Rebuild destroyed crates, barrels and thin objects: same mesh, fresh HP, recreated collider.
     for (const prop of this.props.values()) {
       prop.hp = prop.maxHp;
+      this.clearDecals(prop);
+      if (prop.flutter) prop.flutter.kick = 0;
       if (!prop.destroyed) continue;
       prop.destroyed = false;
       this.restorePropNode(prop);
     }
+    this.clearDebris();
 
     for (const item of this.interactables) {
       item.enabled = item.kind === 'generator' || item.kind === 'supply';

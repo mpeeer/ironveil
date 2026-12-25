@@ -41,6 +41,8 @@ export interface ImpactEvent {
   kind: ImpactKind;
   position: Vector3Like;
   direction: Vector3Like;
+  /** Surface normal at the strike point, when the round hit world geometry. */
+  normal?: Vector3Like;
   surface: SurfaceKind | null;
   damage: number;
   targetId?: string;
@@ -102,6 +104,9 @@ const SURFACES: Record<SurfaceKind, SurfaceRule> = {
   rock: { maxThickness: 0, speedFactor: 0, puff: 0xb0a999, spark: false, solid: true },
   foliage: { maxThickness: 1.6, speedFactor: 0.8, puff: 0x8fae6a, spark: false, solid: false },
   drum: { maxThickness: 0.7, speedFactor: 0.45, puff: 0xffb060, spark: true, solid: false },
+  // Thin breakaway objects: rounds punch through with little speed loss.
+  glass: { maxThickness: 0.1, speedFactor: 0.92, puff: 0xdff2f8, spark: false, solid: false },
+  fabric: { maxThickness: 0.15, speedFactor: 0.97, puff: 0xc7b58e, spark: false, solid: false },
 };
 
 const GRAVITY = 9.81;
@@ -538,6 +543,7 @@ export class BallisticsSystem {
             kind: 'prop',
             position: worldPoint,
             direction: dir,
+            normal: { x: worldHit.normal.x, y: worldHit.normal.y, z: worldHit.normal.z },
             surface,
             damage: propDamage,
             propId,

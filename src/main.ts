@@ -96,6 +96,7 @@ import {
   type PauseReason,
   type PlayerSettings,
   type Stance,
+  type SurfaceKind,
   type Vector3Like,
   type WorldConfig,
 } from './types';
@@ -632,6 +633,14 @@ interface BlastOptions {
   propDamage?: number;
 }
 
+/** Sound family for a prop surface struck by a round or caught in a blast. */
+function propSound(surface: SurfaceKind | null): 'glass' | 'wood' | 'fabric' | null {
+  if (surface === 'glass') return 'glass';
+  if (surface === 'fabric') return 'fabric';
+  if (surface === 'wood') return 'wood';
+  return null;
+}
+
 class Game {
   private state: GameState = 'menu';
   private lastTime = 0;
@@ -1032,6 +1041,7 @@ class Game {
       weather: this.weatherCloud,
       generatorOn: this.environment.isPowered,
       poweredLights: this.environment.getPoweredLightZones().length,
+      thinProps: this.environment.getThinPropStates(),
       stealth,
       settings: { ...this.settings },
       kills: this.kills,
@@ -1935,6 +1945,14 @@ class Game {
   /** Applies one area blast to the player, AI, vehicles, and optionally props. */
   private applyBlast(center: Vector3Like, opts: BlastOptions): void {
     const { radius, damage, playerFactor, squadFactor } = opts;
+
+    // Thin objects break first, so a pane or sheet that shatters in the blast no
+    // longer shields anyone behind it from the same blast.
+    for (const prop of this.environment.damageBreakawaysInRadius(center, radius, damage)) {
+      const sound = propSound(prop.surface);
+      if (sound) this.audio.thinImpact(prop.position, sound, true);
+    }
+
     const from = { x: center.x, y: center.y + 0.5, z: center.z };
     const pd = Math.hypot(this.player.feet.x - center.x, this.player.feet.y + 0.9 - center.y, this.player.feet.z - center.z);
     if (pd <= radius) {
@@ -2031,6 +2049,18 @@ class Game {
       const prop = this.environment.getProp(event.propId);
       const center = prop ? prop.position : event.position;
       this.resolveExplosion(center, event.explosionRadius ?? 4.6, event.explosionDamage ?? 95);
+      return;
+    }
+
+    // Rounds that strike glass, canvas or wood leave a crack, rip or hole behind.
+    if (event.kind === 'prop' && event.propId && event.surface) {
+      const sound = propSound(event.surface);
+      if (!sound) return;
+      if (!event.propDestroyed) {
+        const normal = event.normal ?? { x: -event.direction.x, y: -event.direction.y, z: -event.direction.z };
+        this.environment.strikeProp(event.propId, event.position, normal, event.surface);
+      }
+      this.audio.thinImpact(event.position, sound, Boolean(event.propDestroyed));
     }
   }
 
